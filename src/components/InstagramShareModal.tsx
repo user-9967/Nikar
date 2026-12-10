@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, Film, Image as ImageIcon, Share2, Video, X } from 'lucide-react';
+import { Download, Image as ImageIcon, Share2, Video, X } from 'lucide-react';
 import type { GpsActivity } from '../types';
 import { formatDistance, formatPace } from '../lib/format';
 
@@ -25,6 +25,7 @@ export const InstagramShareModal: React.FC<Props> = ({
   onClose,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const staticBgRef = useRef<HTMLCanvasElement | null>(null);
   const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
   const [bgVideo, setBgVideo] = useState<HTMLVideoElement | null>(null);
   const bgVideoUrlRef = useRef<string | null>(null);
@@ -82,6 +83,44 @@ export const InstagramShareModal: React.FC<Props> = ({
     };
   };
 
+  // Pre-render static halftone background once so video frames never lag
+  const getStaticBg = useCallback(
+    (width: number, height: number) => {
+      const isEnergetic = theme === 'energetic';
+      if (
+        staticBgRef.current &&
+        staticBgRef.current.width === width &&
+        staticBgRef.current.height === height
+      ) {
+        return staticBgRef.current;
+      }
+      const off = document.createElement('canvas');
+      off.width = width;
+      off.height = height;
+      const octx = off.getContext('2d');
+      if (octx) {
+        octx.fillStyle = isEnergetic ? '#dc2626' : '#000000';
+        octx.fillRect(0, 0, width, height);
+        octx.fillStyle = isEnergetic ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.06)';
+        for (let gx = 32; gx < width; gx += 36) {
+          for (let gy = 32; gy < height; gy += 36) {
+            octx.beginPath();
+            octx.arc(gx, gy, 2.2, 0, Math.PI * 2);
+            octx.fill();
+          }
+        }
+      }
+      staticBgRef.current = off;
+      return off;
+    },
+    [theme]
+  );
+
+  // Invalidate cached background when theme changes
+  useEffect(() => {
+    staticBgRef.current = null;
+  }, [theme]);
+
   const drawFrame = useCallback(
     (canvas: HTMLCanvasElement, routeProgress: number) => {
       const ctx = canvas.getContext('2d');
@@ -89,9 +128,10 @@ export const InstagramShareModal: React.FC<Props> = ({
 
       const width = canvas.width;
       const height = canvas.height;
+      const s = width / 1080; // Scale factor so 720p & 1080p look identical
       const isEnergetic = theme === 'energetic';
 
-      // 1. Background (Custom Video, Custom Photo, or Poster)
+      // 1. Background
       if (bgVideo && bgVideo.readyState >= 2 && bgVideo.videoWidth > 0) {
         const scale = Math.max(width / bgVideo.videoWidth, height / bgVideo.videoHeight);
         const x = (width - bgVideo.videoWidth * scale) / 2;
@@ -107,34 +147,24 @@ export const InstagramShareModal: React.FC<Props> = ({
         ctx.fillStyle = isEnergetic ? 'rgba(220, 38, 38, 0.35)' : 'rgba(0, 0, 0, 0.55)';
         ctx.fillRect(0, 0, width, height);
       } else {
-        ctx.fillStyle = isEnergetic ? '#dc2626' : '#000000';
-        ctx.fillRect(0, 0, width, height);
-
-        ctx.fillStyle = isEnergetic ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.06)';
-        for (let gx = 40; gx < width; gx += 44) {
-          for (let gy = 40; gy < height; gy += 44) {
-            ctx.beginPath();
-            ctx.arc(gx, gy, 3, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
+        ctx.drawImage(getStaticBg(width, height), 0, 0);
       }
 
       // 2. Branding Header
       ctx.fillStyle = '#ffffff';
-      ctx.font = '900 48px system-ui, -apple-system, sans-serif';
-      ctx.fillText('NIKAR', 72, 110);
+      ctx.font = `900 ${Math.round(48 * s)}px system-ui, -apple-system, sans-serif`;
+      ctx.fillText('NIKAR', 72 * s, 110 * s);
 
       ctx.fillStyle = isEnergetic ? '#000000' : '#d4d4d8';
-      ctx.font = '800 32px system-ui, -apple-system, sans-serif';
+      ctx.font = `800 ${Math.round(32 * s)}px system-ui, -apple-system, sans-serif`;
       ctx.fillText(
         `@${activity.username || 'athlete'} • ${activity.type.toUpperCase()} • ${new Date(activity.created_at).toLocaleDateString()}`,
-        72,
-        165
+        72 * s,
+        165 * s
       );
 
       // 3. Draw GPS Route Polyline + Animated Location Trail
-      const boxSize = 560;
+      const boxSize = 560 * s;
       const boxX = (width - boxSize) / 2;
       const boxY = height * 0.28;
 
@@ -173,7 +203,7 @@ export const InstagramShareModal: React.FC<Props> = ({
             else ctx.lineTo(px, py);
           });
           ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-          ctx.lineWidth = 10;
+          ctx.lineWidth = 10 * s;
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
           ctx.stroke();
@@ -188,20 +218,18 @@ export const InstagramShareModal: React.FC<Props> = ({
           else ctx.lineTo(px, py);
         }
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 14;
+        ctx.lineWidth = 14 * s;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
-        ctx.shadowColor = isEnergetic ? 'rgba(0, 0, 0, 0.55)' : 'rgba(255, 255, 255, 0.6)';
-        ctx.shadowBlur = 22;
         ctx.stroke();
         ctx.restore();
 
         const [sx, sy] = toPx(activity.route[0][0], activity.route[0][1]);
         ctx.fillStyle = '#000000';
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 6;
+        ctx.lineWidth = 6 * s;
         ctx.beginPath();
-        ctx.arc(sx, sy, 13, 0, Math.PI * 2);
+        ctx.arc(sx, sy, 13 * s, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
@@ -209,47 +237,47 @@ export const InstagramShareModal: React.FC<Props> = ({
         if (routeProgress < 1) {
           ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
           ctx.beginPath();
-          ctx.arc(ex, ey, 26, 0, Math.PI * 2);
+          ctx.arc(ex, ey, 26 * s, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.arc(ex, ey, 14, 0, Math.PI * 2);
+        ctx.arc(ex, ey, 14 * s, 0, Math.PI * 2);
         ctx.fill();
       } else if (activity.route.length === 1) {
         const cx = width / 2;
         const cy = boxY + boxSize / 2;
-        const pulse = routeProgress < 1 ? 28 + Math.sin(routeProgress * Math.PI * 6) * 14 : 38;
+        const pulse = (routeProgress < 1 ? 28 + Math.sin(routeProgress * Math.PI * 6) * 14 : 38) * s;
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 6;
+        ctx.lineWidth = 6 * s;
         ctx.beginPath();
         ctx.arc(cx, cy, pulse, 0, Math.PI * 2);
         ctx.stroke();
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+        ctx.arc(cx, cy, 14 * s, 0, Math.PI * 2);
         ctx.fill();
       } else {
         ctx.fillStyle = isEnergetic ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.45)';
-        ctx.font = '700 28px system-ui, -apple-system, sans-serif';
+        ctx.font = `700 ${Math.round(28 * s)}px system-ui, -apple-system, sans-serif`;
         ctx.textAlign = 'center';
         ctx.fillText('NO GPS MOVEMENT RECORDED', width / 2, boxY + boxSize / 2);
         ctx.textAlign = 'left';
       }
 
       // 4. Stats Footer Card
-      const cardY = height - 380;
+      const cardY = height - 380 * s;
       ctx.fillStyle = isEnergetic ? '#ffffff' : '#111111';
       ctx.beginPath();
       if (typeof ctx.roundRect === 'function') {
-        ctx.roundRect(64, cardY, width - 128, 280, 36);
+        ctx.roundRect(64 * s, cardY, width - 128 * s, 280 * s, 36 * s);
       } else {
-        ctx.rect(64, cardY, width - 128, 280);
+        ctx.rect(64 * s, cardY, width - 128 * s, 280 * s);
       }
       ctx.fill();
 
       ctx.strokeStyle = isEnergetic ? '#000000' : '#333333';
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 4 * s;
       ctx.stroke();
 
       const stats = [
@@ -259,33 +287,33 @@ export const InstagramShareModal: React.FC<Props> = ({
       ];
 
       stats.forEach((stat, i) => {
-        const sx = 120 + i * 310;
+        const sx = (120 + i * 310) * s;
         ctx.fillStyle = isEnergetic ? '#52525b' : '#8e8e93';
-        ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
-        ctx.fillText(stat.label, sx, cardY + 95);
+        ctx.font = `bold ${Math.round(26 * s)}px system-ui, -apple-system, sans-serif`;
+        ctx.fillText(stat.label, sx, cardY + 95 * s);
 
         ctx.fillStyle = isEnergetic ? '#09090b' : '#ffffff';
-        ctx.font = 'bold 58px system-ui, -apple-system, sans-serif';
-        ctx.fillText(stat.value, sx, cardY + 175);
+        ctx.font = `bold ${Math.round(54 * s)}px system-ui, -apple-system, sans-serif`;
+        ctx.fillText(stat.value, sx, cardY + 175 * s);
       });
 
       // 5. App watermark
       ctx.fillStyle = isEnergetic ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.6)';
-      ctx.font = '700 22px system-ui, -apple-system, sans-serif';
+      ctx.font = `700 ${Math.round(22 * s)}px system-ui, -apple-system, sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillText('TRACKED WITH NIKAR', width / 2, height - 42);
+      ctx.fillText('TRACKED WITH NIKAR', width / 2, height - 42 * s);
       ctx.textAlign = 'left';
     },
-    [activity, bgImage, bgVideo, theme, unit]
+    [activity, bgImage, bgVideo, getStaticBg, theme, unit]
   );
 
-  // Live preview loop (animates continuously if user uploaded a custom video)
+  // Live preview loop
   useEffect(() => {
     if (recording) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    canvas.width = 1080;
-    canvas.height = aspect === 'story' ? 1920 : 1350;
+    canvas.width = 720;
+    canvas.height = aspect === 'story' ? 1280 : 900;
 
     if (!bgVideo) {
       drawFrame(canvas, 1);
@@ -301,19 +329,14 @@ export const InstagramShareModal: React.FC<Props> = ({
     return () => cancelAnimationFrame(rafId);
   }, [aspect, bgVideo, drawFrame, recording]);
 
-  const handleDownload = () => {
+  const exportImage = (share: boolean) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const link = document.createElement('a');
-    link.download = `nikar-${activity.type}-${Date.now()}.png`;
-    link.href = canvas.toDataURL('image/png');
-    link.click();
-  };
-
-  const handleNativeShare = async () => {
-    const canvas = canvasRef.current;
-    if (!canvas || !navigator.share) {
-      handleDownload();
+    if (!share || !navigator.share) {
+      const link = document.createElement('a');
+      link.download = `nikar-${activity.type}-${Date.now()}.png`;
+      link.href = canvas.toDataURL('image/png');
+      link.click();
       return;
     }
     canvas.toBlob(async (blob) => {
@@ -322,19 +345,23 @@ export const InstagramShareModal: React.FC<Props> = ({
       try {
         await navigator.share({
           title: activity.title,
-          text: `Just finished a ${activity.distance_km.toFixed(2)} km ${activity.type} on NIKAR!`,
+          text: `Just finished ${formatDistance(activity.distance_km, unit)} on NIKAR!`,
           files: [file],
         });
       } catch {
-        handleDownload();
+        const link = document.createElement('a');
+        link.download = `nikar-${activity.type}-${Date.now()}.png`;
+        link.href = canvas.toDataURL('image/png');
+        link.click();
       }
     });
   };
 
-  const handleVideoStory = async () => {
+  const exportVideo = async (share: boolean) => {
     const canvas = canvasRef.current;
     if (!canvas || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
-      setVideoError('Video recording is not supported on this device.');
+      setVideoError('Video recording is not supported on this device. Exporting PNG instead.');
+      exportImage(share);
       return;
     }
 
@@ -342,18 +369,22 @@ export const InstagramShareModal: React.FC<Props> = ({
     setRecording(true);
     setProgress(0);
 
-    canvas.width = 1080;
-    canvas.height = aspect === 'story' ? 1920 : 1350;
+    // 720p 24fps encodes smoothly without mobile WebView glitches
+    canvas.width = 720;
+    canvas.height = aspect === 'story' ? 1280 : 900;
 
     if (bgVideo) {
       bgVideo.currentTime = 0;
       await bgVideo.play().catch(() => {});
     }
 
-    const mimeTypes = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+    const mimeTypes = ['video/mp4', 'video/webm;codecs=vp8', 'video/webm'];
     const mimeType = mimeTypes.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-    const stream = canvas.captureStream(30);
-    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    const stream = canvas.captureStream(24);
+    const recorder = new MediaRecorder(stream, {
+      ...(mimeType ? { mimeType } : {}),
+      videoBitsPerSecond: 2_500_000,
+    });
     const chunks: BlobPart[] = [];
 
     recorder.ondataavailable = (e) => {
@@ -369,7 +400,7 @@ export const InstagramShareModal: React.FC<Props> = ({
       setProgress(100);
       drawFrame(canvas, 1);
 
-      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+      if (share && navigator.share && navigator.canShare?.({ files: [file] })) {
         try {
           await navigator.share({ title: 'NIKAR Story', files: [file] });
           return;
@@ -386,21 +417,35 @@ export const InstagramShareModal: React.FC<Props> = ({
       setTimeout(() => URL.revokeObjectURL(url), 5000);
     };
 
-    recorder.start();
-    const durationMs = 4500;
+    recorder.start(250);
+    const durationMs = 4000;
     const startTime = performance.now();
 
-    const step = (now: number) => {
-      const p = Math.min(1, (now - startTime) / durationMs);
+    const timer = setInterval(() => {
+      const p = Math.min(1, (performance.now() - startTime) / durationMs);
       setProgress(Math.round(p * 100));
       drawFrame(canvas, p);
-      if (p < 1) {
-        requestAnimationFrame(step);
-      } else {
-        setTimeout(() => recorder.stop(), 400);
+      if (p >= 1) {
+        clearInterval(timer);
+        setTimeout(() => recorder.stop(), 300);
       }
-    };
-    requestAnimationFrame(step);
+    }, 1000 / 24);
+  };
+
+  const handleSave = () => {
+    if (bgVideo) {
+      exportVideo(false);
+    } else {
+      exportImage(false);
+    }
+  };
+
+  const handleShare = () => {
+    if (bgVideo) {
+      exportVideo(true);
+    } else {
+      exportImage(true);
+    }
   };
 
   return (
@@ -480,40 +525,27 @@ export const InstagramShareModal: React.FC<Props> = ({
 
         {videoError && <p className="mt-2 text-center text-xs font-bold">{videoError}</p>}
 
-        <div className="mt-4 grid grid-cols-3 gap-2">
+        <div className="mt-4 flex gap-3">
           <button
-            onClick={handleDownload}
+            onClick={handleSave}
             disabled={recording}
-            className="flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border py-2.5 text-sm font-bold"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-subtle)',
               color: 'var(--text-primary)',
             }}
           >
-            <Download className="h-3.5 w-3.5" />
-            PNG
+            <Download className="h-4 w-4" />
+            {recording ? `Saving ${progress}%` : bgVideo ? 'Save Video' : 'Save PNG'}
           </button>
           <button
-            onClick={handleVideoStory}
+            onClick={handleShare}
             disabled={recording}
-            className="flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <Film className="h-3.5 w-3.5" />
-            {recording ? `${progress}%` : 'Video Story'}
-          </button>
-          <button
-            onClick={handleNativeShare}
-            disabled={recording}
-            className="flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2.5 text-sm font-bold"
             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
           >
-            <Share2 className="h-3.5 w-3.5" />
+            <Share2 className="h-4 w-4" />
             Share
           </button>
         </div>

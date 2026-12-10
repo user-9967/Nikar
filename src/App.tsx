@@ -1,18 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Activity, CloudUpload, Dumbbell, MapPin, Settings, Utensils } from 'lucide-react';
+import { Activity, Dumbbell, MapPin, Settings, Utensils } from 'lucide-react';
 import type { GpsActivity, GymWorkout, MealLog } from './types';
 import { fetchFeedActivities, fetchGymWorkouts, fetchMeals } from './lib/storage';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
-  exportAllDataBackup,
   isOnboarded,
   loadProfile,
-  loadStoragePreferences,
   markOnboarded,
+  runAutomaticDailyBackupIfAuthorized,
   saveProfile,
   saveStoragePreferences,
   type AthleteProfile,
-  type StoragePreferences,
 } from './lib/backup';
 import { loadReminderSettings, type ReminderSettings } from './lib/notifications';
 import { GpsTracker } from './components/GpsTracker';
@@ -25,19 +23,16 @@ import { BrandLogo } from './components/BrandLogo';
 import { CreatorFooter } from './components/CreatorFooter';
 import { ThemeBackground } from './components/ThemeBackground';
 
-type Tab = 'feed' | 'gps' | 'diet' | 'gym' | 'settings';
+type Tab = 'gps' | 'feed' | 'diet' | 'gym';
 
 export function App() {
   const [tab, setTab] = useState<Tab>('gps');
+  const [showSettings, setShowSettings] = useState(false);
   const [theme, setTheme] = useState<'stealth' | 'energetic'>('stealth');
   const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !isOnboarded());
 
   const [profile, setProfile] = useState<AthleteProfile>(() => loadProfile());
   const [reminders, setReminders] = useState<ReminderSettings>(() => loadReminderSettings());
-  const [storagePrefs, setStoragePrefs] = useState<StoragePreferences>(() =>
-    loadStoragePreferences()
-  );
-
   const [userId, setUserId] = useState<string>('demo-user');
 
   const [meals, setMeals] = useState<MealLog[]>([]);
@@ -56,6 +51,7 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    runAutomaticDailyBackupIfAuthorized();
     if (isSupabaseConfigured && supabase) {
       supabase.auth.getUser().then(({ data }) => {
         const uid = data.user?.id || 'demo-user';
@@ -70,23 +66,6 @@ export function App() {
   const updateProfile = (next: AthleteProfile) => {
     setProfile(next);
     saveProfile(next);
-  };
-
-  const updateStoragePrefs = (next: StoragePreferences) => {
-    setStoragePrefs(next);
-    saveStoragePreferences(next);
-  };
-
-  const today = new Date().toISOString().slice(0, 10);
-  const needsDailyBackup =
-    !showOnboarding &&
-    storagePrefs.mode === 'google' &&
-    storagePrefs.autoDailyBackup &&
-    storagePrefs.lastBackupDate !== today;
-
-  const handleDailyBackupBanner = async () => {
-    const date = await exportAllDataBackup(storagePrefs.googleEmail);
-    updateStoragePrefs({ ...storagePrefs, lastBackupDate: date });
   };
 
   return (
@@ -105,36 +84,25 @@ export function App() {
             <BrandLogo className="h-7 w-7" />
             <span className="text-lg font-black tracking-tight">NIKAR</span>
           </div>
-          <span className="text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
-            @{profile.name || 'athlete'}
-          </span>
+
+          <button
+            type="button"
+            onClick={() => setShowSettings(true)}
+            aria-label="Open Settings"
+            className="flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition hover:opacity-80"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <span>@{profile.name || 'athlete'}</span>
+            <Settings className="h-3.5 w-3.5" />
+          </button>
         </div>
       </header>
 
       <main className="relative z-10 mx-auto max-w-lg space-y-4 p-4">
-        {needsDailyBackup && (
-          <div
-            className="flex items-center justify-between gap-2 rounded-2xl border px-4 py-3"
-            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
-          >
-            <div className="text-xs">
-              <p className="font-black">Daily Google Backup Ready</p>
-              <p style={{ color: 'var(--text-muted)' }}>
-                {storagePrefs.googleEmail || 'Save today’s progress to Google Drive'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleDailyBackupBanner}
-              className="flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold"
-              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
-            >
-              <CloudUpload className="h-3.5 w-3.5" />
-              Save Today
-            </button>
-          </div>
-        )}
-
         {tab === 'gps' && (
           <GpsTracker
             userId={userId}
@@ -143,7 +111,10 @@ export function App() {
             unit={profile.unit}
             weightKg={profile.weightKg}
             history={activities}
-            onActivitySaved={(act) => setActivities((prev) => [act, ...prev])}
+            onActivitySaved={(act) => {
+              setActivities((prev) => [act, ...prev]);
+              runAutomaticDailyBackupIfAuthorized();
+            }}
           />
         )}
         {tab === 'feed' && (
@@ -164,7 +135,10 @@ export function App() {
             meals={meals}
             calorieGoal={profile.calorieGoal}
             waterGoalMl={profile.waterGoalMl}
-            onMealAdded={(m) => setMeals((prev) => [m, ...prev])}
+            onMealAdded={(m) => {
+              setMeals((prev) => [m, ...prev]);
+              runAutomaticDailyBackupIfAuthorized();
+            }}
             onMealUpdated={(m) =>
               setMeals((prev) => prev.map((item) => (item.id === m.id ? m : item)))
             }
@@ -175,37 +149,16 @@ export function App() {
           <GymTracker
             userId={userId}
             workouts={workouts}
-            onWorkoutAdded={(w) => setWorkouts((prev) => [w, ...prev])}
+            onWorkoutAdded={(w) => {
+              setWorkouts((prev) => [w, ...prev]);
+              runAutomaticDailyBackupIfAuthorized();
+            }}
             onWorkoutUpdated={(w) =>
               setWorkouts((prev) => prev.map((item) => (item.id === w.id ? w : item)))
             }
             onWorkoutDeleted={(id) =>
               setWorkouts((prev) => prev.filter((item) => item.id !== id))
             }
-          />
-        )}
-        {tab === 'settings' && (
-          <SettingsView
-            theme={theme}
-            onToggleTheme={() => setTheme((t) => (t === 'stealth' ? 'energetic' : 'stealth'))}
-            calorieGoal={profile.calorieGoal}
-            onCalorieGoalChange={(val) => updateProfile({ ...profile, calorieGoal: val })}
-            waterGoalMl={profile.waterGoalMl}
-            onWaterGoalChange={(val) => updateProfile({ ...profile, waterGoalMl: val })}
-            unit={profile.unit}
-            onUnitChange={(val) => updateProfile({ ...profile, unit: val })}
-            username={profile.name}
-            onUsernameChange={(val) => updateProfile({ ...profile, name: val })}
-            reminders={reminders}
-            onRemindersChange={setReminders}
-            storagePrefs={storagePrefs}
-            onStoragePrefsChange={updateStoragePrefs}
-            onDataRestored={() => reloadAllData(userId)}
-            cloudUserId={userId}
-            onCloudAuthChange={(uid) => {
-              setUserId(uid);
-              reloadAllData(uid);
-            }}
           />
         )}
 
@@ -216,13 +169,12 @@ export function App() {
         className="fixed bottom-0 left-0 right-0 z-30 border-t px-2 py-2 backdrop-blur-md"
         style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border-subtle)' }}
       >
-        <div className="mx-auto grid max-w-lg grid-cols-5 gap-1">
+        <div className="mx-auto grid max-w-lg grid-cols-4 gap-1">
           {[
             { id: 'gps', label: 'Run', icon: MapPin },
             { id: 'feed', label: 'Feed', icon: Activity },
             { id: 'diet', label: 'Diet', icon: Utensils },
             { id: 'gym', label: 'Gym', icon: Dumbbell },
-            { id: 'settings', label: 'Settings', icon: Settings },
           ].map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -237,14 +189,33 @@ export function App() {
         </div>
       </nav>
 
+      {showSettings && (
+        <SettingsView
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'stealth' ? 'energetic' : 'stealth'))}
+          calorieGoal={profile.calorieGoal}
+          onCalorieGoalChange={(val) => updateProfile({ ...profile, calorieGoal: val })}
+          waterGoalMl={profile.waterGoalMl}
+          onWaterGoalChange={(val) => updateProfile({ ...profile, waterGoalMl: val })}
+          unit={profile.unit}
+          onUnitChange={(val) => updateProfile({ ...profile, unit: val })}
+          username={profile.name}
+          onUsernameChange={(val) => updateProfile({ ...profile, name: val })}
+          reminders={reminders}
+          onRemindersChange={setReminders}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+
       {showOnboarding && (
         <OnboardingModal
           initialProfile={profile}
           onComplete={(newProfile, newStorage, newReminders) => {
             updateProfile(newProfile);
-            updateStoragePrefs(newStorage);
+            saveStoragePreferences(newStorage);
             setReminders(newReminders);
             markOnboarded();
+            runAutomaticDailyBackupIfAuthorized();
             setShowOnboarding(false);
           }}
         />

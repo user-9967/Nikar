@@ -145,6 +145,29 @@ export async function exportAllDataBackup(googleEmail?: string): Promise<string>
   return today;
 }
 
+export function runAutomaticDailyBackupIfAuthorized() {
+  const prefs = loadStoragePreferences();
+  if (prefs.mode !== 'google' || !prefs.autoDailyBackup) return;
+  const today = new Date().toISOString().slice(0, 10);
+  if (prefs.lastBackupDate === today) return;
+
+  try {
+    const snapshot = {
+      app: 'NIKAR',
+      date: today,
+      google_account: prefs.googleEmail || null,
+      profile: loadProfile(),
+      meals: JSON.parse(localStorage.getItem('sp_meals_v1') || '[]'),
+      workouts: JSON.parse(localStorage.getItem('sp_gym_v1') || '[]'),
+      activities: JSON.parse(localStorage.getItem('sp_activities_v1') || '[]'),
+    };
+    localStorage.setItem('nikar_auto_snapshot_v1', JSON.stringify(snapshot));
+    saveStoragePreferences({ ...prefs, lastBackupDate: today });
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export async function restoreDataBackup(file: File): Promise<boolean> {
   try {
     const text = await file.text();
