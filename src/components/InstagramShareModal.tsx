@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Download, Share2, Upload, X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Download, Film, Share2, Upload, X } from 'lucide-react';
 import type { GpsActivity } from '../types';
 
 interface Props {
@@ -20,6 +20,9 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
   const [aspect, setAspect] = useState<'story' | 'post'>('story');
+  const [recording, setRecording] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [videoError, setVideoError] = useState<string | null>(null);
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -33,179 +36,214 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
     img.src = objectUrl;
   };
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  const drawFrame = useCallback(
+    (canvas: HTMLCanvasElement, routeProgress: number) => {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
 
-    const width = 1080;
-    const height = aspect === 'story' ? 1920 : 1350;
-    canvas.width = width;
-    canvas.height = height;
+      const width = canvas.width;
+      const height = canvas.height;
+      const isEnergetic = theme === 'energetic';
 
-    const isEnergetic = theme === 'energetic';
+      // 1. Background
+      if (bgImage) {
+        const scale = Math.max(width / bgImage.width, height / bgImage.height);
+        const x = (width - bgImage.width * scale) / 2;
+        const y = (height - bgImage.height * scale) / 2;
+        ctx.drawImage(bgImage, x, y, bgImage.width * scale, bgImage.height * scale);
+        ctx.fillStyle = isEnergetic ? 'rgba(220, 38, 38, 0.35)' : 'rgba(0, 0, 0, 0.55)';
+        ctx.fillRect(0, 0, width, height);
+      } else {
+        ctx.fillStyle = isEnergetic ? '#dc2626' : '#000000';
+        ctx.fillRect(0, 0, width, height);
 
-    // 1. Background (photo or monochrome/energetic poster)
-    if (bgImage) {
-      const scale = Math.max(width / bgImage.width, height / bgImage.height);
-      const x = (width - bgImage.width * scale) / 2;
-      const y = (height - bgImage.height * scale) / 2;
-      ctx.drawImage(bgImage, x, y, bgImage.width * scale, bgImage.height * scale);
-      ctx.fillStyle = isEnergetic ? 'rgba(220, 38, 38, 0.35)' : 'rgba(0, 0, 0, 0.55)';
-      ctx.fillRect(0, 0, width, height);
-    } else {
-      ctx.fillStyle = isEnergetic ? '#dc2626' : '#000000';
-      ctx.fillRect(0, 0, width, height);
-
-      // Subtle halftone dots on poster background
-      ctx.fillStyle = isEnergetic ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.06)';
-      for (let gx = 40; gx < width; gx += 44) {
-        for (let gy = 40; gy < height; gy += 44) {
-          ctx.beginPath();
-          ctx.arc(gx, gy, 3, 0, Math.PI * 2);
-          ctx.fill();
+        ctx.fillStyle = isEnergetic ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.06)';
+        for (let gx = 40; gx < width; gx += 44) {
+          for (let gy = 40; gy < height; gy += 44) {
+            ctx.beginPath();
+            ctx.arc(gx, gy, 3, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
       }
-    }
 
-    // 2. Branding Header
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 48px system-ui, -apple-system, sans-serif';
-    ctx.fillText('NIKAR', 72, 110);
+      // 2. Branding Header
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 48px system-ui, -apple-system, sans-serif';
+      ctx.fillText('NIKAR', 72, 110);
 
-    ctx.fillStyle = isEnergetic ? '#000000' : '#d4d4d8';
-    ctx.font = '800 32px system-ui, -apple-system, sans-serif';
-    ctx.fillText(
-      `@${activity.username || 'athlete'} • ${activity.type.toUpperCase()} • ${new Date(activity.created_at).toLocaleDateString()}`,
-      72,
-      165
-    );
+      ctx.fillStyle = isEnergetic ? '#000000' : '#d4d4d8';
+      ctx.font = '800 32px system-ui, -apple-system, sans-serif';
+      ctx.fillText(
+        `@${activity.username || 'athlete'} • ${activity.type.toUpperCase()} • ${new Date(activity.created_at).toLocaleDateString()}`,
+        72,
+        165
+      );
 
-    // 3. Draw GPS Route Polyline in the center
-    const boxSize = 560;
-    const boxX = (width - boxSize) / 2;
-    const boxY = height * 0.28;
+      // 3. Draw GPS Route Polyline + Animated Location Trail
+      const boxSize = 560;
+      const boxX = (width - boxSize) / 2;
+      const boxY = height * 0.28;
 
-    if (activity.route.length > 1) {
-      const lats = activity.route.map((p) => p[0]);
-      const lngs = activity.route.map((p) => p[1]);
-      const minLat = Math.min(...lats);
-      const maxLat = Math.max(...lats);
-      const minLng = Math.min(...lngs);
-      const maxLng = Math.max(...lngs);
+      if (activity.route.length > 1) {
+        const lats = activity.route.map((p) => p[0]);
+        const lngs = activity.route.map((p) => p[1]);
+        const minLat = Math.min(...lats);
+        const maxLat = Math.max(...lats);
+        const minLng = Math.min(...lngs);
+        const maxLng = Math.max(...lngs);
 
-      const latSpan = maxLat - minLat || 0.0005;
-      const lngSpan = maxLng - minLng || 0.0005;
-      const scale = Math.min(boxSize / lngSpan, boxSize / latSpan) * 0.82;
+        const latSpan = maxLat - minLat || 0.0005;
+        const lngSpan = maxLng - minLng || 0.0005;
+        const scale = Math.min(boxSize / lngSpan, boxSize / latSpan) * 0.82;
 
-      const centerLng = (minLng + maxLng) / 2;
-      const centerLat = (minLat + maxLat) / 2;
+        const centerLng = (minLng + maxLng) / 2;
+        const centerLat = (minLat + maxLat) / 2;
 
-      const toPx = (lat: number, lng: number): [number, number] => [
-        boxX + boxSize / 2 + (lng - centerLng) * scale,
-        boxY + boxSize / 2 - (lat - centerLat) * scale,
+        const toPx = (lat: number, lng: number): [number, number] => [
+          boxX + boxSize / 2 + (lng - centerLng) * scale,
+          boxY + boxSize / 2 - (lat - centerLat) * scale,
+        ];
+
+        const totalPts = activity.route.length;
+        const maxIdx = Math.max(
+          1,
+          Math.min(totalPts - 1, Math.floor(routeProgress * (totalPts - 1)))
+        );
+
+        // Faint full route ghost track when animating
+        if (routeProgress < 1) {
+          ctx.save();
+          ctx.beginPath();
+          activity.route.forEach(([lat, lng], idx) => {
+            const [px, py] = toPx(lat, lng);
+            if (idx === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+          ctx.lineWidth = 10;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Active glowing location trail up to current progress
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i <= maxIdx; i++) {
+          const [px, py] = toPx(activity.route[i][0], activity.route[i][1]);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 14;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.shadowColor = isEnergetic ? 'rgba(0, 0, 0, 0.55)' : 'rgba(255, 255, 255, 0.6)';
+        ctx.shadowBlur = 22;
+        ctx.stroke();
+        ctx.restore();
+
+        // Start marker
+        const [sx, sy] = toPx(activity.route[0][0], activity.route[0][1]);
+        ctx.fillStyle = '#000000';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Moving leading pulse marker (or finish marker)
+        const [ex, ey] = toPx(activity.route[maxIdx][0], activity.route[maxIdx][1]);
+        if (routeProgress < 1) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 26, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(ex, ey, 14, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (activity.route.length === 1) {
+        const cx = width / 2;
+        const cy = boxY + boxSize / 2;
+        const pulse = routeProgress < 1 ? 28 + Math.sin(routeProgress * Math.PI * 6) * 14 : 38;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(cx, cy, pulse, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = isEnergetic ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.45)';
+        ctx.font = '700 28px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('NO GPS MOVEMENT RECORDED', width / 2, boxY + boxSize / 2);
+        ctx.textAlign = 'left';
+      }
+
+      // 4. Stats Footer Card
+      const cardY = height - 380;
+      ctx.fillStyle = isEnergetic ? '#ffffff' : '#111111';
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(64, cardY, width - 128, 280, 36);
+      } else {
+        ctx.rect(64, cardY, width - 128, 280);
+      }
+      ctx.fill();
+
+      ctx.strokeStyle = isEnergetic ? '#000000' : '#333333';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      const stats = [
+        { label: 'DISTANCE', value: `${activity.distance_km.toFixed(2)} km` },
+        { label: 'TIME', value: formatDuration(activity.duration_sec) },
+        { label: 'PACE', value: `${activity.pace_min_per_km.toFixed(1)} /km` },
       ];
 
-      ctx.save();
-      ctx.beginPath();
-      activity.route.forEach(([lat, lng], idx) => {
-        const [px, py] = toPx(lat, lng);
-        if (idx === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+      stats.forEach((stat, i) => {
+        const sx = 120 + i * 310;
+        ctx.fillStyle = isEnergetic ? '#52525b' : '#8e8e93';
+        ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
+        ctx.fillText(stat.label, sx, cardY + 95);
+
+        ctx.fillStyle = isEnergetic ? '#09090b' : '#ffffff';
+        ctx.font = 'bold 58px system-ui, -apple-system, sans-serif';
+        ctx.fillText(stat.value, sx, cardY + 175);
       });
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 14;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.shadowColor = isEnergetic ? 'rgba(0, 0, 0, 0.5)' : 'rgba(255, 255, 255, 0.45)';
-      ctx.shadowBlur = 20;
-      ctx.stroke();
-      ctx.restore();
 
-      // Start & End markers
-      const [sx, sy] = toPx(activity.route[0][0], activity.route[0][1]);
-      const [ex, ey] = toPx(
-        activity.route[activity.route.length - 1][0],
-        activity.route[activity.route.length - 1][1]
-      );
-      ctx.fillStyle = '#000000';
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.arc(sx, sy, 14, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(ex, ey, 14, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (activity.route.length === 1) {
-      const cx = width / 2;
-      const cy = boxY + boxSize / 2;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 38, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      ctx.fillStyle = isEnergetic ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.45)';
-      ctx.font = '700 28px system-ui, -apple-system, sans-serif';
+      // 5. Small app ad / watermark at bottom
+      ctx.fillStyle = isEnergetic ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.6)';
+      ctx.font = '700 22px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('NO GPS MOVEMENT RECORDED', width / 2, boxY + boxSize / 2);
+      ctx.fillText('TRACKED WITH NIKAR', width / 2, height - 42);
       ctx.textAlign = 'left';
-    }
+    },
+    [activity, bgImage, theme]
+  );
 
-    // 4. Stats Footer Card
-    const cardY = height - 380;
-    ctx.fillStyle = isEnergetic ? '#ffffff' : '#111111';
-    ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect(64, cardY, width - 128, 280, 36);
-    } else {
-      ctx.rect(64, cardY, width - 128, 280);
-    }
-    ctx.fill();
-
-    ctx.strokeStyle = isEnergetic ? '#000000' : '#333333';
-    ctx.lineWidth = 4;
-    ctx.stroke();
-
-    const stats = [
-      { label: 'DISTANCE', value: `${activity.distance_km.toFixed(2)} km` },
-      { label: 'TIME', value: formatDuration(activity.duration_sec) },
-      { label: 'PACE', value: `${activity.pace_min_per_km.toFixed(1)} /km` },
-    ];
-
-    stats.forEach((stat, i) => {
-      const sx = 120 + i * 310;
-      ctx.fillStyle = isEnergetic ? '#52525b' : '#8e8e93';
-      ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
-      ctx.fillText(stat.label, sx, cardY + 95);
-
-      ctx.fillStyle = isEnergetic ? '#09090b' : '#ffffff';
-      ctx.font = 'bold 58px system-ui, -apple-system, sans-serif';
-      ctx.fillText(stat.value, sx, cardY + 175);
-    });
-
-    // 5. Small app ad / watermark at bottom of story/post
-    ctx.fillStyle = isEnergetic ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.6)';
-    ctx.font = '700 22px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('TRACKED WITH NIKAR', width / 2, height - 42);
-    ctx.textAlign = 'left';
-  }, [activity, bgImage, aspect, theme]);
+  useEffect(() => {
+    if (recording) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    canvas.width = 1080;
+    canvas.height = aspect === 'story' ? 1920 : 1350;
+    drawFrame(canvas, 1);
+  }, [aspect, drawFrame, recording]);
 
   const handleDownload = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const link = document.createElement('a');
-    link.download = `stridepulse-${activity.type}-${Date.now()}.png`;
+    link.download = `nikar-${activity.type}-${Date.now()}.png`;
     link.href = canvas.toDataURL('image/png');
     link.click();
   };
@@ -218,17 +256,84 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
     }
     canvas.toBlob(async (blob) => {
       if (!blob) return;
-      const file = new File([blob], 'stridepulse-activity.png', { type: 'image/png' });
+      const file = new File([blob], 'nikar-activity.png', { type: 'image/png' });
       try {
         await navigator.share({
           title: activity.title,
-          text: `Just finished a ${activity.distance_km.toFixed(2)} km ${activity.type} on StridePulse!`,
+          text: `Just finished a ${activity.distance_km.toFixed(2)} km ${activity.type} on NIKAR!`,
           files: [file],
         });
       } catch {
         handleDownload();
       }
     });
+  };
+
+  const handleVideoStory = async () => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+      setVideoError('Video recording is not supported on this device.');
+      return;
+    }
+
+    setVideoError(null);
+    setRecording(true);
+    setProgress(0);
+
+    canvas.width = 1080;
+    canvas.height = aspect === 'story' ? 1920 : 1350;
+
+    const mimeTypes = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+    const mimeType = mimeTypes.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+    const stream = canvas.captureStream(30);
+    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    const chunks: BlobPart[] = [];
+
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data);
+    };
+
+    recorder.onstop = async () => {
+      const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
+      const file = new File([blob], `nikar-story-${Date.now()}.${ext}`, { type: blob.type });
+
+      setRecording(false);
+      setProgress(100);
+      drawFrame(canvas, 1);
+
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ title: 'NIKAR Story', files: [file] });
+          return;
+        } catch {
+          // Fall back to direct download
+        }
+      }
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = file.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    };
+
+    recorder.start();
+    const durationMs = 4500;
+    const startTime = performance.now();
+
+    const step = (now: number) => {
+      const p = Math.min(1, (now - startTime) / durationMs);
+      setProgress(Math.round(p * 100));
+      drawFrame(canvas, p);
+      if (p < 1) {
+        requestAnimationFrame(step);
+      } else {
+        setTimeout(() => recorder.stop(), 400);
+      }
+    };
+    requestAnimationFrame(step);
   };
 
   return (
@@ -245,6 +350,7 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
           <h3 className="text-lg font-black">Share to Instagram</h3>
           <button
             onClick={onClose}
+            disabled={recording}
             className="rounded-lg p-1 transition hover:opacity-70"
             style={{ color: 'var(--text-muted)' }}
           >
@@ -256,6 +362,7 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
           {(['story', 'post'] as const).map((mode) => (
             <button
               key={mode}
+              disabled={recording}
               onClick={() => setAspect(mode)}
               className="flex-1 rounded-lg py-1.5 text-xs font-bold uppercase"
               style={
@@ -273,7 +380,13 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
           >
             <Upload className="h-3.5 w-3.5" />
             Photo
-            <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+            <input
+              type="file"
+              accept="image/*"
+              disabled={recording}
+              onChange={handlePhotoUpload}
+              className="hidden"
+            />
           </label>
         </div>
 
@@ -281,28 +394,45 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
           className="flex justify-center overflow-hidden rounded-xl p-2"
           style={{ backgroundColor: 'var(--bg-elevated)' }}
         >
-          <canvas ref={canvasRef} className="max-h-[55vh] w-auto rounded-lg object-contain" />
+          <canvas ref={canvasRef} className="max-h-[50vh] w-auto rounded-lg object-contain" />
         </div>
 
-        <div className="mt-4 flex gap-3">
+        {videoError && <p className="mt-2 text-center text-xs font-bold">{videoError}</p>}
+
+        <div className="mt-4 grid grid-cols-3 gap-2">
           <button
             onClick={handleDownload}
-            className="flex flex-1 items-center justify-center gap-2 rounded-xl border py-2.5 text-sm font-bold"
+            disabled={recording}
+            className="flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-subtle)',
               color: 'var(--text-primary)',
             }}
           >
-            <Download className="h-4 w-4" />
-            Save PNG
+            <Download className="h-3.5 w-3.5" />
+            PNG
+          </button>
+          <button
+            onClick={handleVideoStory}
+            disabled={recording}
+            className="flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <Film className="h-3.5 w-3.5" />
+            {recording ? `${progress}%` : 'Video Story'}
           </button>
           <button
             onClick={handleNativeShare}
-            className="flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold"
+            disabled={recording}
+            className="flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold"
             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
           >
-            <Share2 className="h-4 w-4" />
+            <Share2 className="h-3.5 w-3.5" />
             Share
           </button>
         </div>
