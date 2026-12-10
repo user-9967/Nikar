@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Activity, CloudUpload, Dumbbell, MapPin, Settings, Utensils } from 'lucide-react';
 import type { GpsActivity, GymWorkout, MealLog } from './types';
 import { fetchFeedActivities, fetchGymWorkouts, fetchMeals } from './lib/storage';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   exportAllDataBackup,
   isOnboarded,
@@ -21,6 +22,7 @@ import { SocialFeed } from './components/SocialFeed';
 import { SettingsView } from './components/SettingsView';
 import { OnboardingModal } from './components/OnboardingModal';
 import { BrandLogo } from './components/BrandLogo';
+import { CreatorFooter } from './components/CreatorFooter';
 import { ThemeBackground } from './components/ThemeBackground';
 
 type Tab = 'feed' | 'gps' | 'diet' | 'gym' | 'settings';
@@ -36,16 +38,16 @@ export function App() {
     loadStoragePreferences()
   );
 
-  const userId = 'local-athlete';
+  const [userId, setUserId] = useState<string>('demo-user');
 
   const [meals, setMeals] = useState<MealLog[]>([]);
   const [workouts, setWorkouts] = useState<GymWorkout[]>([]);
   const [activities, setActivities] = useState<GpsActivity[]>([]);
 
-  const reloadAllData = () => {
+  const reloadAllData = (uid = userId) => {
     setProfile(loadProfile());
-    fetchMeals(userId).then(setMeals);
-    fetchGymWorkouts(userId).then(setWorkouts);
+    fetchMeals(uid).then(setMeals);
+    fetchGymWorkouts(uid).then(setWorkouts);
     fetchFeedActivities().then(setActivities);
   };
 
@@ -54,7 +56,15 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
-    reloadAllData();
+    if (isSupabaseConfigured && supabase) {
+      supabase.auth.getUser().then(({ data }) => {
+        const uid = data.user?.id || 'demo-user';
+        setUserId(uid);
+        reloadAllData(uid);
+      });
+    } else {
+      reloadAllData('demo-user');
+    }
   }, []);
 
   const updateProfile = (next: AthleteProfile) => {
@@ -187,9 +197,16 @@ export function App() {
             onRemindersChange={setReminders}
             storagePrefs={storagePrefs}
             onStoragePrefsChange={updateStoragePrefs}
-            onDataRestored={reloadAllData}
+            onDataRestored={() => reloadAllData(userId)}
+            cloudUserId={userId}
+            onCloudAuthChange={(uid) => {
+              setUserId(uid);
+              reloadAllData(uid);
+            }}
           />
         )}
+
+        <CreatorFooter />
       </main>
 
       <nav

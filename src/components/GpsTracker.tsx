@@ -36,6 +36,7 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
   const [distanceKm, setDistanceKm] = useState(0);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [gpsStatus, setGpsStatus] = useState<'checking' | 'ready' | 'denied'>('checking');
+  const [accuracyMeters, setAccuracyMeters] = useState<number | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [lastSaved, setLastSaved] = useState<GpsActivity | null>(null);
   const [shareActivity, setShareActivity] = useState<GpsActivity | null>(null);
@@ -44,55 +45,101 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
   const mapRef = useRef<L.Map | null>(null);
   const polylineRef = useRef<L.Polyline | null>(null);
   const markerRef = useRef<L.CircleMarker | null>(null);
+  const accuracyCircleRef = useRef<L.Circle | null>(null);
+  const previewWatchRef = useRef<string | number | null>(null);
   const watchIdRef = useRef<string | number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const routeRef = useRef<[number, number][]>([]);
   const distanceRef = useRef(0);
+  const bestAccuracyRef = useRef<number>(9999);
 
-  const applyCoords = (lat: number, lng: number) => {
+  const applyCoords = (lat: number, lng: number, accuracy?: number) => {
     const pt: [number, number] = [lat, lng];
+    const acc = typeof accuracy === 'number' ? Math.round(accuracy) : null;
+    if (acc !== null) {
+      setAccuracyMeters(acc);
+      if (acc < bestAccuracyRef.current) bestAccuracyRef.current = acc;
+    }
     setGpsStatus('ready');
     setGpsError(null);
-    mapRef.current?.setView(pt, 16);
+    mapRef.current?.setView(pt, acc && acc <= 40 ? 17 : 15);
+
+    const color = theme === 'energetic' ? '#dc2626' : '#000000';
     if (markerRef.current) {
       markerRef.current.setLatLng(pt);
     } else if (mapRef.current) {
       markerRef.current = L.circleMarker(pt, {
         radius: 7,
-        color: theme === 'energetic' ? '#dc2626' : '#ffffff',
-        fillColor: '#000000',
+        color,
+        fillColor: '#ffffff',
         fillOpacity: 1,
         weight: 3,
       }).addTo(mapRef.current);
+    }
+
+    if (acc !== null && mapRef.current) {
+      if (accuracyCircleRef.current) {
+        accuracyCircleRef.current.setLatLng(pt).setRadius(acc);
+      } else {
+        accuracyCircleRef.current = L.circle(pt, {
+          radius: acc,
+          color,
+          fillColor: color,
+          fillOpacity: 0.08,
+          weight: 1,
+        }).addTo(mapRef.current);
+      }
+    }
+  };
+
+  const stopPreviewWatch = async () => {
+    if (previewWatchRef.current !== null) {
+      if (typeof previewWatchRef.current === 'string') {
+        await Geolocation.clearWatch({ id: previewWatchRef.current }).catch(() => {});
+      } else {
+        navigator.geolocation.clearWatch(previewWatchRef.current);
+      }
+      previewWatchRef.current = null;
     }
   };
 
   const locateUser = async () => {
     setGpsError(null);
+    setGpsStatus('checking');
+
     if (Capacitor.isNativePlatform()) {
       try {
-        const perm = await Geolocation.requestPermissions();
-        if (perm.location === 'denied') {
+        let perm = await Geolocation.checkPermissions();
+        if (perm.location !== 'granted' && perm.coarseLocation !== 'granted') {
+          perm = await Geolocation.requestPermissions();
+        }
+        if (perm.location === 'denied' && perm.coarseLocation === 'denied') {
           setGpsStatus('denied');
-          setGpsError('Location permission denied. Enable Location for NIKAR in Phone Settings.');
+          setGpsError('Location permission denied. Enable Precise Location for NIKAR in Settings.');
           return;
         }
-        const pos = await Geolocation.getCurrentPosition({
-          enableHighAccuracy: true,
-          timeout: 12000,
-        });
-        applyCoords(pos.coords.latitude, pos.coords.longitude);
+
+        // Fast initial lock + continuous high-accuracy refinement while previewing
+        Geolocation.getCurrentPosition({ enableHighAccuracy: false, timeout: 6000, maximumAge: 30000 })
+          .then((pos) => applyCoords(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy))
+          .catch(() => {});
+
+        await stopPreviewWatch();
+        const wid = await Geolocation.watchPosition(
+          { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
+          (pos, err) => {
+            if (err) {
+              setGpsStatus('denied');
+              setGpsError('Turn on GPS / Location Services on your phone and tap Retry.');
+              return;
+            }
+            if (pos) applyCoords(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
+          }
+        );
+        previewWatchRef.current = wid;
       } catch {
-        try {
-          const pos = await Geolocation.getCurrentPosition({
-            enableHighAccuracy: false,
-            timeout: 15000,
-          });
-          applyCoords(pos.coords.latitude, pos.coords.longitude);
-        } catch {
-          setGpsStatus('denied');
-          setGpsError('Turn on GPS / Location Services on your phone and tap Retry.');
-        }
+        setGpsStatus('denied');
+        setGpsError('Turn on GPS / Location Services on your phone and tap Retry.');
       }
       return;
     }
@@ -107,11 +154,12 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
       setGpsError('GPS requires HTTPS (or localhost).');
       return;
     }
+
     navigator.geolocation.getCurrentPosition(
-      (pos) => applyCoords(pos.coords.latitude, pos.coords.longitude),
+      (pos) => applyCoords(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy),
       () => {
         navigator.geolocation.getCurrentPosition(
-          (pos) => applyCoords(pos.coords.latitude, pos.coords.longitude),
+          (pos) => applyCoords(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy),
           (err) => {
             setGpsStatus('denied');
             setGpsError(
@@ -123,7 +171,7 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
           { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
         );
       },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   };
 
@@ -142,6 +190,7 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
     locateUser();
 
     return () => {
+      stopPreviewWatch();
       if (watchIdRef.current !== null) {
         if (typeof watchIdRef.current === 'string') {
           Geolocation.clearWatch({ id: watchIdRef.current }).catch(() => {});
@@ -166,37 +215,41 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
     return () => clearInterval(timer);
   }, [tracking]);
 
-  const appendPoint = (lat: number, lng: number) => {
+  const appendPoint = (lat: number, lng: number, accuracy?: number) => {
+    const acc = typeof accuracy === 'number' ? Math.round(accuracy) : 999;
+    setAccuracyMeters(acc);
     setGpsStatus('ready');
+
+    // Filter out noisy low-accuracy cell jumps once we have a decent GPS lock
+    if (routeRef.current.length > 0 && acc > 45 && bestAccuracyRef.current <= 35) {
+      return;
+    }
+    if (acc < bestAccuracyRef.current) bestAccuracyRef.current = acc;
+
     const point: [number, number] = [lat, lng];
     const prev = routeRef.current;
     if (prev.length > 0) {
       const delta = haversineKm(prev[prev.length - 1], point);
-      if (delta > 0.002) {
-        distanceRef.current += delta;
-        setDistanceKm(distanceRef.current);
+      // Ignore micro-jitter (<4m) and impossible teleport spikes (>250m per tick)
+      if (delta < 0.004 || delta > 0.25) {
+        applyCoords(lat, lng, accuracy);
+        return;
       }
+      distanceRef.current += delta;
+      setDistanceKm(distanceRef.current);
     }
+
     const next = [...prev, point];
     routeRef.current = next;
     setRoute(next);
     polylineRef.current?.setLatLngs(next);
-    if (markerRef.current) {
-      markerRef.current.setLatLng(point);
-    } else if (mapRef.current) {
-      markerRef.current = L.circleMarker(point, {
-        radius: 7,
-        color: theme === 'energetic' ? '#dc2626' : '#000000',
-        fillColor: '#ffffff',
-        fillOpacity: 1,
-        weight: 3,
-      }).addTo(mapRef.current);
-    }
-    mapRef.current?.setView(point, 16);
+    applyCoords(lat, lng, accuracy);
   };
 
   const startTracking = async () => {
     setGpsError(null);
+    await stopPreviewWatch();
+
     const initialRoute: [number, number][] = markerRef.current
       ? [[markerRef.current.getLatLng().lat, markerRef.current.getLatLng().lng]]
       : [];
@@ -220,20 +273,20 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
       try {
         await Geolocation.requestPermissions();
         const id = await Geolocation.watchPosition(
-          { enableHighAccuracy: true, timeout: 15000, maximumAge: 3000 },
+          { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
           (pos, err) => {
             if (err) {
               setGpsStatus('denied');
               setGpsError(err.message);
               return;
             }
-            if (pos) appendPoint(pos.coords.latitude, pos.coords.longitude);
+            if (pos) appendPoint(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
           }
         );
         watchIdRef.current = id;
       } catch {
         setGpsStatus('denied');
-        setGpsError('Could not start native GPS tracking. Check Location permissions.');
+        setGpsError('Could not start native GPS tracking. Enable Precise Location.');
       }
       return;
     }
@@ -244,12 +297,12 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
     }
 
     watchIdRef.current = navigator.geolocation.watchPosition(
-      (pos) => appendPoint(pos.coords.latitude, pos.coords.longitude),
+      (pos) => appendPoint(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy),
       (err) => {
         setGpsStatus('denied');
         setGpsError(err.message);
       },
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
     );
   };
 
@@ -293,11 +346,21 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
     onActivitySaved(saved);
     setLastSaved(saved);
     setShareActivity(saved);
+    locateUser();
   };
 
   const pace = distanceKm > 0.01 ? (elapsedSec / 60 / distanceKm).toFixed(1) : '0.0';
   const mins = Math.floor(elapsedSec / 60);
   const secs = (elapsedSec % 60).toString().padStart(2, '0');
+
+  const gpsLabel =
+    gpsStatus === 'ready'
+      ? accuracyMeters !== null
+        ? `±${accuracyMeters}m ${accuracyMeters <= 30 ? 'Precise' : 'Approx'}`
+        : 'GPS Ready'
+      : gpsStatus === 'checking'
+      ? 'Locating...'
+      : 'Locate';
 
   return (
     <div className="space-y-4">
@@ -355,7 +418,7 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
           type="button"
           onClick={locateUser}
           title="Center on my location"
-          className="absolute right-3 top-3 z-[400] flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold shadow"
+          className="font-mono-stats absolute right-3 top-3 z-[400] flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold shadow"
           style={{
             backgroundColor: 'var(--bg-card)',
             borderColor: 'var(--border-subtle)',
@@ -363,7 +426,7 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
           }}
         >
           <Crosshair className="h-3.5 w-3.5" />
-          {gpsStatus === 'ready' ? 'GPS Ready' : 'Locate'}
+          {gpsLabel}
         </button>
 
         <div
@@ -374,13 +437,13 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
             <p className="text-[11px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
               Distance
             </p>
-            <p className="text-lg font-black">{distanceKm.toFixed(2)} km</p>
+            <p className="font-mono-stats text-lg font-black">{distanceKm.toFixed(2)} km</p>
           </div>
           <div>
             <p className="text-[11px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
               Time
             </p>
-            <p className="text-lg font-black">
+            <p className="font-mono-stats text-lg font-black">
               {mins}:{secs}
             </p>
           </div>
@@ -388,7 +451,7 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
             <p className="text-[11px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
               Pace
             </p>
-            <p className="text-lg font-black">{pace} /km</p>
+            <p className="font-mono-stats text-lg font-black">{pace} /km</p>
           </div>
         </div>
       </div>
@@ -504,7 +567,7 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
                     <p className="text-xs font-black uppercase">
                       {item.type} • {item.distance_km.toFixed(2)} km
                     </p>
-                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    <p className="font-mono-stats text-[11px]" style={{ color: 'var(--text-muted)' }}>
                       {m}:{s} • {item.pace_min_per_km.toFixed(1)} /km •{' '}
                       {new Date(item.created_at).toLocaleDateString()}
                     </p>

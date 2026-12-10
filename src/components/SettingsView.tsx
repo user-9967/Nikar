@@ -1,15 +1,18 @@
 import React, { useState } from 'react';
 import {
   Bell,
+  Cloud,
   Download,
   Flame,
   HardDrive,
+  LogOut,
   Mail,
   Moon,
   Settings,
   Sun,
   Upload,
 } from 'lucide-react';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   exportAllDataBackup,
   restoreDataBackup,
@@ -37,6 +40,8 @@ interface Props {
   storagePrefs: StoragePreferences;
   onStoragePrefsChange: (val: StoragePreferences) => void;
   onDataRestored: () => void;
+  cloudUserId: string;
+  onCloudAuthChange: (uid: string) => void;
 }
 
 export const SettingsView: React.FC<Props> = ({
@@ -55,8 +60,36 @@ export const SettingsView: React.FC<Props> = ({
   storagePrefs,
   onStoragePrefsChange,
   onDataRestored,
+  cloudUserId,
+  onCloudAuthChange,
 }) => {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [cloudEmail, setCloudEmail] = useState('');
+  const [cloudPassword, setCloudPassword] = useState('');
+
+  const handleCloudAuth = async (mode: 'signin' | 'signup') => {
+    if (!supabase) return;
+    setStatusMsg(null);
+    const fn =
+      mode === 'signin'
+        ? supabase.auth.signInWithPassword({ email: cloudEmail, password: cloudPassword })
+        : supabase.auth.signUp({ email: cloudEmail, password: cloudPassword });
+    const { data, error } = await fn;
+    if (error) {
+      setStatusMsg(error.message);
+      return;
+    }
+    if (data.user) {
+      onCloudAuthChange(data.user.id);
+      setStatusMsg('Cloud sync enabled! Your daily workouts & diet now sync automatically.');
+    }
+  };
+
+  const handleCloudSignOut = async () => {
+    await supabase?.auth.signOut();
+    onCloudAuthChange('demo-user');
+    setStatusMsg('Switched back to phone-only storage.');
+  };
 
   const updateReminders = async (next: ReminderSettings) => {
     onRemindersChange(next);
@@ -337,6 +370,72 @@ export const SettingsView: React.FC<Props> = ({
         </div>
 
         {statusMsg && <p className="text-xs font-bold">{statusMsg}</p>}
+
+        {isSupabaseConfigured && (
+          <div
+            className="space-y-2 rounded-xl border p-3"
+            style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-xs font-black">
+                <Cloud className="h-3.5 w-3.5" />
+                Live Cloud Sync Account
+              </span>
+              {cloudUserId !== 'demo-user' && (
+                <button
+                  type="button"
+                  onClick={handleCloudSignOut}
+                  className="flex items-center gap-1 text-[11px] font-bold underline"
+                >
+                  <LogOut className="h-3 w-3" />
+                  Sign Out
+                </button>
+              )}
+            </div>
+            {cloudUserId === 'demo-user' ? (
+              <div className="space-y-2">
+                <input
+                  type="email"
+                  placeholder="Cloud account email"
+                  value={cloudEmail}
+                  onChange={(e) => setCloudEmail(e.target.value)}
+                  className="w-full rounded-lg border px-2.5 py-1.5 text-xs font-bold"
+                  style={inputStyle}
+                />
+                <input
+                  type="password"
+                  placeholder="Password"
+                  value={cloudPassword}
+                  onChange={(e) => setCloudPassword(e.target.value)}
+                  className="w-full rounded-lg border px-2.5 py-1.5 text-xs font-bold"
+                  style={inputStyle}
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleCloudAuth('signin')}
+                    className="flex-1 rounded-lg py-1.5 text-xs font-bold"
+                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCloudAuth('signup')}
+                    className="flex-1 rounded-lg border py-1.5 text-xs font-bold"
+                    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+                  >
+                    Create Account
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
+                Active — all runs, gym sessions, and meals sync automatically.
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Theme Toggle in Settings */}

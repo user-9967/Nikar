@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, Film, Share2, Upload, X } from 'lucide-react';
+import { Download, Film, Image as ImageIcon, Share2, Video, X } from 'lucide-react';
 import type { GpsActivity } from '../types';
 
 interface Props {
@@ -19,14 +19,32 @@ function formatDuration(sec: number): string {
 export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealth', onClose }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
+  const [bgVideo, setBgVideo] = useState<HTMLVideoElement | null>(null);
+  const bgVideoUrlRef = useRef<string | null>(null);
   const [aspect, setAspect] = useState<'story' | 'post'>('story');
   const [recording, setRecording] = useState(false);
   const [progress, setProgress] = useState(0);
   const [videoError, setVideoError] = useState<string | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (bgVideo) {
+        bgVideo.pause();
+        bgVideo.src = '';
+      }
+      if (bgVideoUrlRef.current) {
+        URL.revokeObjectURL(bgVideoUrlRef.current);
+      }
+    };
+  }, [bgVideo]);
+
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (bgVideo) {
+      bgVideo.pause();
+      setBgVideo(null);
+    }
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -34,6 +52,27 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
       URL.revokeObjectURL(objectUrl);
     };
     img.src = objectUrl;
+  };
+
+  const handleVideoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBgImage(null);
+    if (bgVideoUrlRef.current) {
+      URL.revokeObjectURL(bgVideoUrlRef.current);
+    }
+    const objectUrl = URL.createObjectURL(file);
+    bgVideoUrlRef.current = objectUrl;
+
+    const vid = document.createElement('video');
+    vid.src = objectUrl;
+    vid.muted = true;
+    vid.loop = true;
+    vid.playsInline = true;
+    vid.onloadeddata = () => {
+      vid.play().catch(() => {});
+      setBgVideo(vid);
+    };
   };
 
   const drawFrame = useCallback(
@@ -45,8 +84,15 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
       const height = canvas.height;
       const isEnergetic = theme === 'energetic';
 
-      // 1. Background
-      if (bgImage) {
+      // 1. Background (Custom Video, Custom Photo, or Poster)
+      if (bgVideo && bgVideo.readyState >= 2 && bgVideo.videoWidth > 0) {
+        const scale = Math.max(width / bgVideo.videoWidth, height / bgVideo.videoHeight);
+        const x = (width - bgVideo.videoWidth * scale) / 2;
+        const y = (height - bgVideo.videoHeight * scale) / 2;
+        ctx.drawImage(bgVideo, x, y, bgVideo.videoWidth * scale, bgVideo.videoHeight * scale);
+        ctx.fillStyle = isEnergetic ? 'rgba(220, 38, 38, 0.28)' : 'rgba(0, 0, 0, 0.42)';
+        ctx.fillRect(0, 0, width, height);
+      } else if (bgImage) {
         const scale = Math.max(width / bgImage.width, height / bgImage.height);
         const x = (width - bgImage.width * scale) / 2;
         const y = (height - bgImage.height * scale) / 2;
@@ -111,7 +157,6 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
           Math.min(totalPts - 1, Math.floor(routeProgress * (totalPts - 1)))
         );
 
-        // Faint full route ghost track when animating
         if (routeProgress < 1) {
           ctx.save();
           ctx.beginPath();
@@ -128,7 +173,6 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
           ctx.restore();
         }
 
-        // Active glowing location trail up to current progress
         ctx.save();
         ctx.beginPath();
         for (let i = 0; i <= maxIdx; i++) {
@@ -145,7 +189,6 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
         ctx.stroke();
         ctx.restore();
 
-        // Start marker
         const [sx, sy] = toPx(activity.route[0][0], activity.route[0][1]);
         ctx.fillStyle = '#000000';
         ctx.strokeStyle = '#ffffff';
@@ -155,7 +198,6 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
         ctx.fill();
         ctx.stroke();
 
-        // Moving leading pulse marker (or finish marker)
         const [ex, ey] = toPx(activity.route[maxIdx][0], activity.route[maxIdx][1]);
         if (routeProgress < 1) {
           ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
@@ -220,24 +262,37 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
         ctx.fillText(stat.value, sx, cardY + 175);
       });
 
-      // 5. Small app ad / watermark at bottom
+      // 5. App watermark
       ctx.fillStyle = isEnergetic ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.6)';
       ctx.font = '700 22px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('TRACKED WITH NIKAR', width / 2, height - 42);
       ctx.textAlign = 'left';
     },
-    [activity, bgImage, theme]
+    [activity, bgImage, bgVideo, theme]
   );
 
+  // Live preview loop (animates continuously if user uploaded a custom video)
   useEffect(() => {
     if (recording) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     canvas.width = 1080;
     canvas.height = aspect === 'story' ? 1920 : 1350;
-    drawFrame(canvas, 1);
-  }, [aspect, drawFrame, recording]);
+
+    if (!bgVideo) {
+      drawFrame(canvas, 1);
+      return;
+    }
+
+    let rafId = 0;
+    const loop = () => {
+      drawFrame(canvas, 1);
+      rafId = requestAnimationFrame(loop);
+    };
+    rafId = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(rafId);
+  }, [aspect, bgVideo, drawFrame, recording]);
 
   const handleDownload = () => {
     const canvas = canvasRef.current;
@@ -282,6 +337,11 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
 
     canvas.width = 1080;
     canvas.height = aspect === 'story' ? 1920 : 1350;
+
+    if (bgVideo) {
+      bgVideo.currentTime = 0;
+      await bgVideo.play().catch(() => {});
+    }
 
     const mimeTypes = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
     const mimeType = mimeTypes.find((m) => MediaRecorder.isTypeSupported(m)) || '';
@@ -358,13 +418,13 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
           </button>
         </div>
 
-        <div className="mb-3 flex gap-2">
+        <div className="mb-3 flex gap-1.5">
           {(['story', 'post'] as const).map((mode) => (
             <button
               key={mode}
               disabled={recording}
               onClick={() => setAspect(mode)}
-              className="flex-1 rounded-lg py-1.5 text-xs font-bold uppercase"
+              className="flex-1 rounded-lg py-1.5 text-[11px] font-bold uppercase"
               style={
                 aspect === mode
                   ? { backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }
@@ -375,16 +435,30 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
             </button>
           ))}
           <label
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold"
+            className="flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold"
             style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
           >
-            <Upload className="h-3.5 w-3.5" />
+            <ImageIcon className="h-3.5 w-3.5" />
             Photo
             <input
               type="file"
               accept="image/*"
               disabled={recording}
               onChange={handlePhotoUpload}
+              className="hidden"
+            />
+          </label>
+          <label
+            className="flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold"
+            style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+          >
+            <Video className="h-3.5 w-3.5" />
+            Video
+            <input
+              type="file"
+              accept="video/*"
+              disabled={recording}
+              onChange={handleVideoUpload}
               className="hidden"
             />
           </label>

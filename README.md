@@ -23,3 +23,7 @@ Built for runners, lifters, and everyday athletes who want clean tracking with z
 - **Dual Theme**:
   - **Dark Mode** *(Default)* — Minimalist black, grey, and crisp white.
   - **Red Energy Mode** *(Settings → Theme)* — Bold red, white, and black high-contrast look.
+
+---
+
+© 2026 Built by **Ismail Shah** · `IB products`
