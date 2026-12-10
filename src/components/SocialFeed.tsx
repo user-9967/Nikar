@@ -2,16 +2,18 @@ import React, { useState } from 'react';
 import { Heart, Share2 } from 'lucide-react';
 import type { GpsActivity } from '../types';
 import { giveKudos } from '../lib/storage';
+import { formatDistance, formatPace } from '../lib/format';
 import { BrandLogo } from './BrandLogo';
 import { InstagramShareModal } from './InstagramShareModal';
 
 interface Props {
   activities: GpsActivity[];
   theme: 'stealth' | 'energetic';
+  unit: 'km' | 'mi';
   onKudosUpdated: (id: string, nextCount: number) => void;
 }
 
-export const SocialFeed: React.FC<Props> = ({ activities, theme, onKudosUpdated }) => {
+export const SocialFeed: React.FC<Props> = ({ activities, theme, unit, onKudosUpdated }) => {
   const [shareTarget, setShareTarget] = useState<GpsActivity | null>(null);
 
   const handleKudos = async (act: GpsActivity) => {
@@ -68,13 +70,13 @@ export const SocialFeed: React.FC<Props> = ({ activities, theme, onKudosUpdated 
               <p className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
                 Distance
               </p>
-              <p className="text-sm font-black">{act.distance_km.toFixed(2)} km</p>
+              <p className="font-mono-stats text-sm font-black">{formatDistance(act.distance_km, unit)}</p>
             </div>
             <div>
               <p className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
                 Pace
               </p>
-              <p className="text-sm font-black">{act.pace_min_per_km.toFixed(1)} /km</p>
+              <p className="font-mono-stats text-sm font-black">{formatPace(act.pace_min_per_km, unit)}</p>
             </div>
             <div>
               <p className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
@@ -112,6 +114,7 @@ export const SocialFeed: React.FC<Props> = ({ activities, theme, onKudosUpdated 
         <InstagramShareModal
           activity={shareTarget}
           theme={theme}
+          unit={unit}
           onClose={() => setShareTarget(null)}
         />
       )}

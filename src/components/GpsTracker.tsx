@@ -5,12 +5,15 @@ import { Geolocation } from '@capacitor/geolocation';
 import { Crosshair, Footprints, History, MapPin, Play, Share2, Square, Zap } from 'lucide-react';
 import type { ActivityType, GpsActivity } from '../types';
 import { saveGpsActivity } from '../lib/storage';
+import { calcActivityCalories, formatDistance, formatPace } from '../lib/format';
 import { InstagramShareModal } from './InstagramShareModal';
 
 interface Props {
   userId: string;
   username: string;
   theme: 'stealth' | 'energetic';
+  unit: 'km' | 'mi';
+  weightKg: number;
   history: GpsActivity[];
   onActivitySaved: (act: GpsActivity) => void;
 }
@@ -28,7 +31,15 @@ function haversineKm(a: [number, number], b: [number, number]): number {
   return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
-export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, onActivitySaved }) => {
+export const GpsTracker: React.FC<Props> = ({
+  userId,
+  username,
+  theme,
+  unit,
+  weightKg,
+  history,
+  onActivitySaved,
+}) => {
   const [activityType, setActivityType] = useState<ActivityType>('run');
   const [isPublic, setIsPublic] = useState(true);
   const [tracking, setTracking] = useState(false);
@@ -52,6 +63,7 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
   const routeRef = useRef<[number, number][]>([]);
   const distanceRef = useRef(0);
   const bestAccuracyRef = useRef<number>(9999);
+  const startTimeRef = useRef<number>(0);
 
   const applyCoords = (lat: number, lng: number, accuracy?: number) => {
     const pt: [number, number] = [lat, lng];
@@ -211,7 +223,9 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
 
   useEffect(() => {
     if (!tracking) return;
-    const timer = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    const timer = setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - startTimeRef.current) / 1000));
+    }, 500);
     return () => clearInterval(timer);
   }, [tracking]);
 
@@ -259,6 +273,7 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
     polylineRef.current?.setLatLngs(initialRoute);
     setDistanceKm(0);
     setElapsedSec(0);
+    startTimeRef.current = Date.now();
     setTracking(true);
 
     if ('wakeLock' in navigator) {
@@ -322,10 +337,12 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
     setTracking(false);
 
     const finalDist = distanceRef.current;
+    const finalSec = startTimeRef.current
+      ? Math.max(elapsedSec, Math.floor((Date.now() - startTimeRef.current) / 1000))
+      : elapsedSec;
     const finalRoute = routeRef.current.length > 0 ? routeRef.current : route;
-    const safeDist = finalDist > 0 ? finalDist : 0.01;
-    const pace = elapsedSec > 0 ? elapsedSec / 60 / safeDist : 0;
-    const calories = Math.round(safeDist * (activityType === 'run' ? 65 : 45));
+    const paceMinPerKm = finalDist >= 0.01 && finalSec > 0 ? finalSec / 60 / finalDist : 0;
+    const calories = calcActivityCalories(finalDist, activityType, weightKg);
 
     const saved = await saveGpsActivity(
       {
@@ -334,8 +351,8 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
         type: activityType,
         title: `${activityType === 'run' ? 'Morning Run' : 'Daily Walk'}`,
         distance_km: Number(finalDist.toFixed(3)),
-        duration_sec: elapsedSec,
-        pace_min_per_km: Number(pace.toFixed(2)),
+        duration_sec: finalSec,
+        pace_min_per_km: Number(paceMinPerKm.toFixed(2)),
         calories,
         route: finalRoute,
         is_public: isPublic,
@@ -349,7 +366,8 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
     locateUser();
   };
 
-  const pace = distanceKm > 0.01 ? (elapsedSec / 60 / distanceKm).toFixed(1) : '0.0';
+  const livePaceMinPerKm = distanceKm >= 0.01 && elapsedSec > 0 ? elapsedSec / 60 / distanceKm : 0;
+  const paceLabel = formatPace(livePaceMinPerKm, unit);
   const mins = Math.floor(elapsedSec / 60);
   const secs = (elapsedSec % 60).toString().padStart(2, '0');
 
@@ -437,7 +455,7 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
             <p className="text-[11px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
               Distance
             </p>
-            <p className="font-mono-stats text-lg font-black">{distanceKm.toFixed(2)} km</p>
+            <p className="font-mono-stats text-lg font-black">{formatDistance(distanceKm, unit)}</p>
           </div>
           <div>
             <p className="text-[11px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
@@ -451,7 +469,7 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
             <p className="text-[11px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
               Pace
             </p>
-            <p className="font-mono-stats text-lg font-black">{pace} /km</p>
+            <p className="font-mono-stats text-lg font-black">{paceLabel}</p>
           </div>
         </div>
       </div>
@@ -565,10 +583,10 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
                 >
                   <div>
                     <p className="text-xs font-black uppercase">
-                      {item.type} • {item.distance_km.toFixed(2)} km
+                      {item.type} • {formatDistance(item.distance_km, unit)}
                     </p>
                     <p className="font-mono-stats text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      {m}:{s} • {item.pace_min_per_km.toFixed(1)} /km •{' '}
+                      {m}:{s} • {formatPace(item.pace_min_per_km, unit)} •{' '}
                       {new Date(item.created_at).toLocaleDateString()}
                     </p>
                   </div>
@@ -592,6 +610,7 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
         <InstagramShareModal
           activity={shareActivity}
           theme={theme}
+          unit={unit}
           onClose={() => setShareActivity(null)}
         />
       )}

@@ -140,6 +140,8 @@ export function App() {
             userId={userId}
             username={profile.name}
             theme={theme}
+            unit={profile.unit}
+            weightKg={profile.weightKg}
             history={activities}
             onActivitySaved={(act) => setActivities((prev) => [act, ...prev])}
           />
@@ -148,6 +150,7 @@ export function App() {
           <SocialFeed
             activities={activities}
             theme={theme}
+            unit={profile.unit}
             onKudosUpdated={(id, nextCount) =>
               setActivities((prev) =>
                 prev.map((a) => (a.id === id ? { ...a, kudos_count: nextCount } : a))

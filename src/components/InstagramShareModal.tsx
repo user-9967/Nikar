@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, Film, Image as ImageIcon, Share2, Video, X } from 'lucide-react';
 import type { GpsActivity } from '../types';
+import { formatDistance, formatPace } from '../lib/format';
 
 interface Props {
   activity: GpsActivity;
   theme?: 'stealth' | 'energetic';
+  unit?: 'km' | 'mi';
   onClose: () => void;
 }
 
@@ -16,7 +18,12 @@ function formatDuration(sec: number): string {
   return `${m}m ${s.toString().padStart(2, '0')}s`;
 }
 
-export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealth', onClose }) => {
+export const InstagramShareModal: React.FC<Props> = ({
+  activity,
+  theme = 'stealth',
+  unit = 'km',
+  onClose,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
   const [bgVideo, setBgVideo] = useState<HTMLVideoElement | null>(null);
@@ -246,9 +253,9 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
       ctx.stroke();
 
       const stats = [
-        { label: 'DISTANCE', value: `${activity.distance_km.toFixed(2)} km` },
+        { label: 'DISTANCE', value: formatDistance(activity.distance_km, unit) },
         { label: 'TIME', value: formatDuration(activity.duration_sec) },
-        { label: 'PACE', value: `${activity.pace_min_per_km.toFixed(1)} /km` },
+        { label: 'PACE', value: formatPace(activity.pace_min_per_km, unit) },
       ];
 
       stats.forEach((stat, i) => {
@@ -269,7 +276,7 @@ export const InstagramShareModal: React.FC<Props> = ({ activity, theme = 'stealt
       ctx.fillText('TRACKED WITH NIKAR', width / 2, height - 42);
       ctx.textAlign = 'left';
     },
-    [activity, bgImage, bgVideo, theme]
+    [activity, bgImage, bgVideo, theme, unit]
   );
 
   // Live preview loop (animates continuously if user uploaded a custom video)
