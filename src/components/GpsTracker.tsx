@@ -1,0 +1,475 @@
+import React, { useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import { Crosshair, Footprints, History, MapPin, Play, Share2, Square, Zap } from 'lucide-react';
+import type { ActivityType, GpsActivity } from '../types';
+import { saveGpsActivity } from '../lib/storage';
+import { InstagramShareModal } from './InstagramShareModal';
+
+interface Props {
+  userId: string;
+  username: string;
+  theme: 'stealth' | 'energetic';
+  history: GpsActivity[];
+  onActivitySaved: (act: GpsActivity) => void;
+}
+
+function haversineKm(a: [number, number], b: [number, number]): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(b[0] - a[0]);
+  const dLon = toRad(b[1] - a[1]);
+  const lat1 = toRad(a[0]);
+  const lat2 = toRad(b[0]);
+  const h =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, onActivitySaved }) => {
+  const [activityType, setActivityType] = useState<ActivityType>('run');
+  const [isPublic, setIsPublic] = useState(true);
+  const [tracking, setTracking] = useState(false);
+  const [route, setRoute] = useState<[number, number][]>([]);
+  const [distanceKm, setDistanceKm] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [gpsStatus, setGpsStatus] = useState<'checking' | 'ready' | 'denied'>('checking');
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [lastSaved, setLastSaved] = useState<GpsActivity | null>(null);
+  const [shareActivity, setShareActivity] = useState<GpsActivity | null>(null);
+
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const polylineRef = useRef<L.Polyline | null>(null);
+  const markerRef = useRef<L.CircleMarker | null>(null);
+  const watchIdRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const routeRef = useRef<[number, number][]>([]);
+  const distanceRef = useRef(0);
+
+  const applyPosition = (pos: GeolocationPosition) => {
+    const pt: [number, number] = [pos.coords.latitude, pos.coords.longitude];
+    setGpsStatus('ready');
+    setGpsError(null);
+    mapRef.current?.setView(pt, 16);
+    if (markerRef.current) {
+      markerRef.current.setLatLng(pt);
+    } else if (mapRef.current) {
+      markerRef.current = L.circleMarker(pt, {
+        radius: 7,
+        color: theme === 'energetic' ? '#dc2626' : '#ffffff',
+        fillColor: '#000000',
+        fillOpacity: 1,
+        weight: 3,
+      }).addTo(mapRef.current);
+    }
+  };
+
+  const locateUser = () => {
+    if (!navigator.geolocation) {
+      setGpsStatus('denied');
+      setGpsError('Geolocation is not supported by this browser.');
+      return;
+    }
+    if (!window.isSecureContext) {
+      setGpsStatus('denied');
+      setGpsError('GPS requires HTTPS (or localhost). Deploy to Vercel/Netlify for mobile GPS.');
+      return;
+    }
+    setGpsError(null);
+    navigator.geolocation.getCurrentPosition(
+      applyPosition,
+      () => {
+        // Fallback to network/Wi-Fi location if high-accuracy GPS times out indoors
+        navigator.geolocation.getCurrentPosition(
+          applyPosition,
+          (err) => {
+            setGpsStatus('denied');
+            setGpsError(
+              err.code === 1
+                ? 'Location permission denied. Tap Allow in browser settings and retry.'
+                : 'Unable to get GPS fix. Move near a window or check device location.'
+            );
+          },
+          { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
+        );
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 }
+    );
+  };
+
+  useEffect(() => {
+    if (!mapContainerRef.current || mapRef.current) return;
+    const map = L.map(mapContainerRef.current).setView([33.6844, 73.0479], 14);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap',
+    }).addTo(map);
+    const poly = L.polyline([], {
+      color: theme === 'energetic' ? '#dc2626' : '#000000',
+      weight: 5,
+    }).addTo(map);
+    mapRef.current = map;
+    polylineRef.current = poly;
+    locateUser();
+
+    return () => {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+      map.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    polylineRef.current?.setStyle({
+      color: theme === 'energetic' ? '#dc2626' : '#000000',
+    });
+  }, [theme]);
+
+  useEffect(() => {
+    if (!tracking) return;
+    const timer = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [tracking]);
+
+  const startTracking = async () => {
+    if (!navigator.geolocation) {
+      setGpsError('Geolocation is not supported by this browser.');
+      return;
+    }
+    setGpsError(null);
+    const initialRoute: [number, number][] = markerRef.current
+      ? [[markerRef.current.getLatLng().lat, markerRef.current.getLatLng().lng]]
+      : [];
+    routeRef.current = initialRoute;
+    distanceRef.current = 0;
+    setRoute(initialRoute);
+    polylineRef.current?.setLatLngs(initialRoute);
+    setDistanceKm(0);
+    setElapsedSec(0);
+    setTracking(true);
+
+    if ('wakeLock' in navigator) {
+      try {
+        wakeLockRef.current = await navigator.wakeLock.request('screen');
+      } catch {
+        // Ignore wake lock errors on unsupported devices
+      }
+    }
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        setGpsStatus('ready');
+        const point: [number, number] = [pos.coords.latitude, pos.coords.longitude];
+        const prev = routeRef.current;
+        if (prev.length > 0) {
+          const delta = haversineKm(prev[prev.length - 1], point);
+          if (delta > 0.002) {
+            distanceRef.current += delta;
+            setDistanceKm(distanceRef.current);
+          }
+        }
+        const next = [...prev, point];
+        routeRef.current = next;
+        setRoute(next);
+        polylineRef.current?.setLatLngs(next);
+        if (markerRef.current) {
+          markerRef.current.setLatLng(point);
+        } else if (mapRef.current) {
+          markerRef.current = L.circleMarker(point, {
+            radius: 7,
+            color: theme === 'energetic' ? '#dc2626' : '#000000',
+            fillColor: '#ffffff',
+            fillOpacity: 1,
+            weight: 3,
+          }).addTo(mapRef.current);
+        }
+        mapRef.current?.setView(point, 16);
+      },
+      (err) => {
+        setGpsStatus('denied');
+        setGpsError(err.message);
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+    );
+  };
+
+  const stopAndSave = async () => {
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    if (wakeLockRef.current) {
+      await wakeLockRef.current.release().catch(() => {});
+      wakeLockRef.current = null;
+    }
+    setTracking(false);
+
+    const finalDist = distanceRef.current;
+    const finalRoute = routeRef.current.length > 0 ? routeRef.current : route;
+    const safeDist = finalDist > 0 ? finalDist : 0.01;
+    const pace = elapsedSec > 0 ? elapsedSec / 60 / safeDist : 0;
+    const calories = Math.round(safeDist * (activityType === 'run' ? 65 : 45));
+
+    const saved = await saveGpsActivity(
+      {
+        user_id: userId,
+        username,
+        type: activityType,
+        title: `${activityType === 'run' ? 'Morning Run' : 'Daily Walk'}`,
+        distance_km: Number(finalDist.toFixed(3)),
+        duration_sec: elapsedSec,
+        pace_min_per_km: Number(pace.toFixed(2)),
+        calories,
+        route: finalRoute,
+        is_public: isPublic,
+      },
+      userId
+    );
+
+    onActivitySaved(saved);
+    setLastSaved(saved);
+    setShareActivity(saved);
+  };
+
+  const pace = distanceKm > 0.01 ? (elapsedSec / 60 / distanceKm).toFixed(1) : '0.0';
+  const mins = Math.floor(elapsedSec / 60);
+  const secs = (elapsedSec % 60).toString().padStart(2, '0');
+
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-2">
+        <button
+          disabled={tracking}
+          onClick={() => setActivityType('run')}
+          className="flex flex-1 items-center justify-center gap-2 rounded-xl border py-2.5 text-sm font-bold transition"
+          style={
+            activityType === 'run'
+              ? {
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-text)',
+                  borderColor: 'var(--accent)',
+                }
+              : {
+                  backgroundColor: 'var(--bg-card)',
+                  color: 'var(--text-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }
+          }
+        >
+          <Zap className="h-4 w-4" />
+          Running
+        </button>
+        <button
+          disabled={tracking}
+          onClick={() => setActivityType('walk')}
+          className="flex flex-1 items-center justify-center gap-2 rounded-xl border py-2.5 text-sm font-bold transition"
+          style={
+            activityType === 'walk'
+              ? {
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-text)',
+                  borderColor: 'var(--accent)',
+                }
+              : {
+                  backgroundColor: 'var(--bg-card)',
+                  color: 'var(--text-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }
+          }
+        >
+          <Footprints className="h-4 w-4" />
+          Walking
+        </button>
+      </div>
+
+      <div
+        className="relative isolate overflow-hidden rounded-2xl border"
+        style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+      >
+        <div ref={mapContainerRef} className="z-0 h-64 w-full" />
+        <button
+          type="button"
+          onClick={locateUser}
+          title="Center on my location"
+          className="absolute right-3 top-3 z-[400] flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold shadow"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <Crosshair className="h-3.5 w-3.5" />
+          {gpsStatus === 'ready' ? 'GPS Ready' : 'Locate'}
+        </button>
+
+        <div
+          className="grid grid-cols-3 gap-2 border-t p-3 text-center"
+          style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+        >
+          <div>
+            <p className="text-[11px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
+              Distance
+            </p>
+            <p className="text-lg font-black">{distanceKm.toFixed(2)} km</p>
+          </div>
+          <div>
+            <p className="text-[11px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
+              Time
+            </p>
+            <p className="text-lg font-black">
+              {mins}:{secs}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
+              Pace
+            </p>
+            <p className="text-lg font-black">{pace} /km</p>
+          </div>
+        </div>
+      </div>
+
+      {gpsError && (
+        <div
+          className="flex items-center justify-between gap-2 rounded-xl border p-3 text-xs"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <span className="flex items-center gap-2">
+            <MapPin className="h-4 w-4 shrink-0" />
+            {gpsError}
+          </span>
+          <button
+            type="button"
+            onClick={locateUser}
+            className="shrink-0 rounded-lg px-2.5 py-1 font-bold"
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      <div
+        className="flex items-center justify-between rounded-xl border px-3 py-2 text-xs"
+        style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+      >
+        <span style={{ color: 'var(--text-muted)' }}>Share GPS route to public feed</span>
+        <button
+          type="button"
+          disabled={tracking}
+          onClick={() => setIsPublic((p) => !p)}
+          className="rounded-lg px-2.5 py-1 font-bold transition"
+          style={
+            isPublic
+              ? { backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }
+              : { backgroundColor: 'var(--bg-elevated)', color: 'var(--text-muted)' }
+          }
+        >
+          {isPublic ? 'Public' : 'Private'}
+        </button>
+      </div>
+
+      {!tracking ? (
+        <button
+          onClick={startTracking}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-base font-black shadow-lg transition hover:opacity-90"
+          style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+        >
+          <Play className="h-5 w-5 fill-current" />
+          Start GPS {activityType === 'run' ? 'Run' : 'Walk'}
+        </button>
+      ) : (
+        <button
+          onClick={stopAndSave}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 py-3.5 text-base font-black shadow-lg transition hover:opacity-90"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            color: 'var(--text-primary)',
+            borderColor: 'var(--accent)',
+          }}
+        >
+          <Square className="h-5 w-5 fill-current" />
+          Finish &amp; Save
+        </button>
+      )}
+
+      {lastSaved && (
+        <div
+          className="flex items-center justify-between rounded-xl border p-3"
+          style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+        >
+          <span className="text-sm font-medium">Activity saved! Ready for Instagram?</span>
+          <button
+            onClick={() => setShareActivity(lastSaved)}
+            className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold"
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            Create Card
+          </button>
+        </div>
+      )}
+
+      {history.length > 0 && (
+        <div
+          className="space-y-2 rounded-2xl border p-4"
+          style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="flex items-center gap-2 text-sm font-bold">
+            <History className="h-4 w-4" />
+            Saved Run &amp; Walk History ({history.length})
+          </div>
+          <div className="space-y-2">
+            {history.slice(0, 10).map((item) => {
+              const m = Math.floor(item.duration_sec / 60);
+              const s = (item.duration_sec % 60).toString().padStart(2, '0');
+              return (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between rounded-xl border px-3 py-2.5"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <div>
+                    <p className="text-xs font-black uppercase">
+                      {item.type} • {item.distance_km.toFixed(2)} km
+                    </p>
+                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {m}:{s} • {item.pace_min_per_km.toFixed(1)} /km •{' '}
+                      {new Date(item.created_at).toLocaleDateString()}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShareActivity(item)}
+                    className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold"
+                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                  >
+                    <Share2 className="h-3 w-3" />
+                    Card
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {shareActivity && (
+        <InstagramShareModal
+          activity={shareActivity}
+          theme={theme}
+          onClose={() => setShareActivity(null)}
+        />
+      )}
+    </div>
+  );
+};

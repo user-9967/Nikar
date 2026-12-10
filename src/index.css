@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="stealth"] {
+  --bg-primary: #000000;
+  --bg-chrome: #0a0a0a;
+  --bg-card: #101010;
+  --bg-elevated: #1c1c1e;
+  --border-subtle: #2e2e32;
+  --text-primary: #ffffff;
+  --text-muted: #d4d4d8;
+  --accent: #ffffff;
+  --accent-text: #000000;
+  --card-shadow: none;
+}
+
+[data-theme="energetic"] {
+  --bg-primary: #dc2626;
+  --bg-chrome: #ffffff;
+  --bg-card: #ffffff;
+  --bg-elevated: #f4f4f5;
+  --border-subtle: #000000;
+  --text-primary: #000000;
+  --text-muted: #27272a;
+  --accent: #000000;
+  --accent-text: #ffffff;
+  --card-shadow: 4px 4px 0px #000000;
+}
+
+@layer base {
+  body {
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    @apply antialiased transition-colors duration-200;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--text-muted);
+    opacity: 0.7;
+  }
+}
+
+[data-theme="energetic"] .rounded-2xl {
+  border-width: 2px;
+  box-shadow: var(--card-shadow);
+}
