@@ -108,7 +108,7 @@ export function App() {
             <span className="text-lg font-black tracking-tight">NIKAR</span>
           </div>
 
-          {isSupabaseConfigured ? (
+          {isSupabaseConfigured && (
             userId === 'demo-user' ? (
               <button
                 onClick={() => setShowAuth(true)}
@@ -131,17 +131,6 @@ export function App() {
                 @{username}
               </button>
             )
-          ) : (
-            <span
-              className="rounded-full border px-2.5 py-1 text-[11px] font-bold"
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-muted)',
-              }}
-            >
-              Offline Mode
-            </span>
           )}
         </div>
       </header>
@@ -174,6 +163,10 @@ export function App() {
             calorieGoal={calorieGoal}
             waterGoalMl={waterGoalMl}
             onMealAdded={(m) => setMeals((prev) => [m, ...prev])}
+            onMealUpdated={(m) =>
+              setMeals((prev) => prev.map((item) => (item.id === m.id ? m : item)))
+            }
+            onMealDeleted={(id) => setMeals((prev) => prev.filter((item) => item.id !== id))}
           />
         )}
         {tab === 'gym' && (
@@ -181,6 +174,12 @@ export function App() {
             userId={userId}
             workouts={workouts}
             onWorkoutAdded={(w) => setWorkouts((prev) => [w, ...prev])}
+            onWorkoutUpdated={(w) =>
+              setWorkouts((prev) => prev.map((item) => (item.id === w.id ? w : item)))
+            }
+            onWorkoutDeleted={(id) =>
+              setWorkouts((prev) => prev.filter((item) => item.id !== id))
+            }
           />
         )}
         {tab === 'settings' && (

@@ -31,7 +31,12 @@
   body {
     background-color: var(--bg-primary);
     color: var(--text-primary);
+    font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
     @apply antialiased transition-colors duration-200;
+  }
+
+  .font-mono-stats {
+    font-family: 'IBM Plex Mono', monospace;
   }
 
   input::placeholder,

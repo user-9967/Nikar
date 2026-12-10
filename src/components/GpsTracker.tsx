@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
+import { Capacitor } from '@capacitor/core';
+import { Geolocation } from '@capacitor/geolocation';
 import { Crosshair, Footprints, History, MapPin, Play, Share2, Square, Zap } from 'lucide-react';
 import type { ActivityType, GpsActivity } from '../types';
 import { saveGpsActivity } from '../lib/storage';
@@ -42,13 +44,13 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
   const mapRef = useRef<L.Map | null>(null);
   const polylineRef = useRef<L.Polyline | null>(null);
   const markerRef = useRef<L.CircleMarker | null>(null);
-  const watchIdRef = useRef<number | null>(null);
+  const watchIdRef = useRef<string | number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const routeRef = useRef<[number, number][]>([]);
   const distanceRef = useRef(0);
 
-  const applyPosition = (pos: GeolocationPosition) => {
-    const pt: [number, number] = [pos.coords.latitude, pos.coords.longitude];
+  const applyCoords = (lat: number, lng: number) => {
+    const pt: [number, number] = [lat, lng];
     setGpsStatus('ready');
     setGpsError(null);
     mapRef.current?.setView(pt, 16);
@@ -65,7 +67,36 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
     }
   };
 
-  const locateUser = () => {
+  const locateUser = async () => {
+    setGpsError(null);
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const perm = await Geolocation.requestPermissions();
+        if (perm.location === 'denied') {
+          setGpsStatus('denied');
+          setGpsError('Location permission denied. Enable Location for NIKAR in Phone Settings.');
+          return;
+        }
+        const pos = await Geolocation.getCurrentPosition({
+          enableHighAccuracy: true,
+          timeout: 12000,
+        });
+        applyCoords(pos.coords.latitude, pos.coords.longitude);
+      } catch {
+        try {
+          const pos = await Geolocation.getCurrentPosition({
+            enableHighAccuracy: false,
+            timeout: 15000,
+          });
+          applyCoords(pos.coords.latitude, pos.coords.longitude);
+        } catch {
+          setGpsStatus('denied');
+          setGpsError('Turn on GPS / Location Services on your phone and tap Retry.');
+        }
+      }
+      return;
+    }
+
     if (!navigator.geolocation) {
       setGpsStatus('denied');
       setGpsError('Geolocation is not supported by this browser.');
@@ -73,22 +104,20 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
     }
     if (!window.isSecureContext) {
       setGpsStatus('denied');
-      setGpsError('GPS requires HTTPS (or localhost). Deploy to Vercel/Netlify for mobile GPS.');
+      setGpsError('GPS requires HTTPS (or localhost).');
       return;
     }
-    setGpsError(null);
     navigator.geolocation.getCurrentPosition(
-      applyPosition,
+      (pos) => applyCoords(pos.coords.latitude, pos.coords.longitude),
       () => {
-        // Fallback to network/Wi-Fi location if high-accuracy GPS times out indoors
         navigator.geolocation.getCurrentPosition(
-          applyPosition,
+          (pos) => applyCoords(pos.coords.latitude, pos.coords.longitude),
           (err) => {
             setGpsStatus('denied');
             setGpsError(
               err.code === 1
-                ? 'Location permission denied. Tap Allow in browser settings and retry.'
-                : 'Unable to get GPS fix. Move near a window or check device location.'
+                ? 'Location permission denied. Tap Allow in settings and retry.'
+                : 'Unable to get GPS fix. Turn on device location and tap Retry.'
             );
           },
           { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
@@ -114,7 +143,11 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
 
     return () => {
       if (watchIdRef.current !== null) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
+        if (typeof watchIdRef.current === 'string') {
+          Geolocation.clearWatch({ id: watchIdRef.current }).catch(() => {});
+        } else {
+          navigator.geolocation.clearWatch(watchIdRef.current);
+        }
       }
       map.remove();
       mapRef.current = null;
@@ -133,11 +166,36 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
     return () => clearInterval(timer);
   }, [tracking]);
 
-  const startTracking = async () => {
-    if (!navigator.geolocation) {
-      setGpsError('Geolocation is not supported by this browser.');
-      return;
+  const appendPoint = (lat: number, lng: number) => {
+    setGpsStatus('ready');
+    const point: [number, number] = [lat, lng];
+    const prev = routeRef.current;
+    if (prev.length > 0) {
+      const delta = haversineKm(prev[prev.length - 1], point);
+      if (delta > 0.002) {
+        distanceRef.current += delta;
+        setDistanceKm(distanceRef.current);
+      }
     }
+    const next = [...prev, point];
+    routeRef.current = next;
+    setRoute(next);
+    polylineRef.current?.setLatLngs(next);
+    if (markerRef.current) {
+      markerRef.current.setLatLng(point);
+    } else if (mapRef.current) {
+      markerRef.current = L.circleMarker(point, {
+        radius: 7,
+        color: theme === 'energetic' ? '#dc2626' : '#000000',
+        fillColor: '#ffffff',
+        fillOpacity: 1,
+        weight: 3,
+      }).addTo(mapRef.current);
+    }
+    mapRef.current?.setView(point, 16);
+  };
+
+  const startTracking = async () => {
     setGpsError(null);
     const initialRoute: [number, number][] = markerRef.current
       ? [[markerRef.current.getLatLng().lat, markerRef.current.getLatLng().lng]]
@@ -158,35 +216,35 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
       }
     }
 
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      (pos) => {
-        setGpsStatus('ready');
-        const point: [number, number] = [pos.coords.latitude, pos.coords.longitude];
-        const prev = routeRef.current;
-        if (prev.length > 0) {
-          const delta = haversineKm(prev[prev.length - 1], point);
-          if (delta > 0.002) {
-            distanceRef.current += delta;
-            setDistanceKm(distanceRef.current);
+    if (Capacitor.isNativePlatform()) {
+      try {
+        await Geolocation.requestPermissions();
+        const id = await Geolocation.watchPosition(
+          { enableHighAccuracy: true, timeout: 15000, maximumAge: 3000 },
+          (pos, err) => {
+            if (err) {
+              setGpsStatus('denied');
+              setGpsError(err.message);
+              return;
+            }
+            if (pos) appendPoint(pos.coords.latitude, pos.coords.longitude);
           }
-        }
-        const next = [...prev, point];
-        routeRef.current = next;
-        setRoute(next);
-        polylineRef.current?.setLatLngs(next);
-        if (markerRef.current) {
-          markerRef.current.setLatLng(point);
-        } else if (mapRef.current) {
-          markerRef.current = L.circleMarker(point, {
-            radius: 7,
-            color: theme === 'energetic' ? '#dc2626' : '#000000',
-            fillColor: '#ffffff',
-            fillOpacity: 1,
-            weight: 3,
-          }).addTo(mapRef.current);
-        }
-        mapRef.current?.setView(point, 16);
-      },
+        );
+        watchIdRef.current = id;
+      } catch {
+        setGpsStatus('denied');
+        setGpsError('Could not start native GPS tracking. Check Location permissions.');
+      }
+      return;
+    }
+
+    if (!navigator.geolocation) {
+      setGpsError('Geolocation is not supported by this browser.');
+      return;
+    }
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => appendPoint(pos.coords.latitude, pos.coords.longitude),
       (err) => {
         setGpsStatus('denied');
         setGpsError(err.message);
@@ -197,7 +255,11 @@ export const GpsTracker: React.FC<Props> = ({ userId, username, theme, history, 
 
   const stopAndSave = async () => {
     if (watchIdRef.current !== null) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
+      if (typeof watchIdRef.current === 'string') {
+        await Geolocation.clearWatch({ id: watchIdRef.current }).catch(() => {});
+      } else {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
       watchIdRef.current = null;
     }
     if (wakeLockRef.current) {

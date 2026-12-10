@@ -63,6 +63,40 @@ export async function saveMeal(meal: Omit<MealLog, 'id' | 'created_at'>, userId:
   return localMeal;
 }
 
+export async function updateMeal(meal: MealLog, userId: string): Promise<MealLog> {
+  if (isSupabaseConfigured && supabase && userId !== 'demo-user') {
+    await supabase
+      .from('meal_logs')
+      .update({
+        name: meal.name,
+        meal_type: meal.meal_type,
+        calories: meal.calories,
+        protein: meal.protein,
+        carbs: meal.carbs,
+        fat: meal.fat,
+      })
+      .eq('id', meal.id)
+      .eq('user_id', userId);
+  }
+  const existing = readLocal<MealLog>(LOCAL_KEYS.meals, []);
+  writeLocal(
+    LOCAL_KEYS.meals,
+    existing.map((m) => (m.id === meal.id ? meal : m))
+  );
+  return meal;
+}
+
+export async function deleteMeal(id: string, userId: string): Promise<void> {
+  if (isSupabaseConfigured && supabase && userId !== 'demo-user') {
+    await supabase.from('meal_logs').delete().eq('id', id).eq('user_id', userId);
+  }
+  const existing = readLocal<MealLog>(LOCAL_KEYS.meals, []);
+  writeLocal(
+    LOCAL_KEYS.meals,
+    existing.filter((m) => m.id !== id)
+  );
+}
+
 export async function fetchGymWorkouts(userId: string): Promise<GymWorkout[]> {
   if (isSupabaseConfigured && supabase && userId !== 'demo-user') {
     const { data } = await supabase
@@ -96,6 +130,37 @@ export async function saveGymWorkout(
   const existing = readLocal<GymWorkout>(LOCAL_KEYS.gym, []);
   writeLocal(LOCAL_KEYS.gym, [localWorkout, ...existing]);
   return localWorkout;
+}
+
+export async function updateGymWorkout(workout: GymWorkout, userId: string): Promise<GymWorkout> {
+  if (isSupabaseConfigured && supabase && userId !== 'demo-user') {
+    await supabase
+      .from('gym_workouts')
+      .update({
+        title: workout.title,
+        duration_min: workout.duration_min,
+        exercises: workout.exercises,
+      })
+      .eq('id', workout.id)
+      .eq('user_id', userId);
+  }
+  const existing = readLocal<GymWorkout>(LOCAL_KEYS.gym, []);
+  writeLocal(
+    LOCAL_KEYS.gym,
+    existing.map((w) => (w.id === workout.id ? workout : w))
+  );
+  return workout;
+}
+
+export async function deleteGymWorkout(id: string, userId: string): Promise<void> {
+  if (isSupabaseConfigured && supabase && userId !== 'demo-user') {
+    await supabase.from('gym_workouts').delete().eq('id', id).eq('user_id', userId);
+  }
+  const existing = readLocal<GymWorkout>(LOCAL_KEYS.gym, []);
+  writeLocal(
+    LOCAL_KEYS.gym,
+    existing.filter((w) => w.id !== id)
+  );
 }
 
 export async function fetchFeedActivities(): Promise<GpsActivity[]> {

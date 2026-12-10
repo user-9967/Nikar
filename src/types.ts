@@ -37,6 +37,7 @@ export interface GymWorkout {
   title: string;
   exercises: GymExercise[];
   duration_min: number;
+  calories_burned?: number;
   created_at: string;
 }
 
