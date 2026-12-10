@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Activity, Dumbbell, LogIn, LogOut, MapPin, Settings, Utensils } from 'lucide-react';
+import { Activity, Dumbbell, MapPin, Settings, Utensils } from 'lucide-react';
 import type { GpsActivity, GymWorkout, MealLog } from './types';
-import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { fetchFeedActivities, fetchGymWorkouts, fetchMeals } from './lib/storage';
 import { GpsTracker } from './components/GpsTracker';
 import { DietTracker } from './components/DietTracker';
@@ -20,7 +19,7 @@ export function App() {
   const [waterGoalMl, setWaterGoalMl] = useState(3000);
   const [unit, setUnit] = useState<'km' | 'mi'>('km');
 
-  const [userId, setUserId] = useState<string>('demo-user');
+  const userId = 'local-athlete';
   const [username, setUsername] = useState<string>(() => {
     try {
       return localStorage.getItem('sp_username_v1') || 'athlete';
@@ -37,10 +36,6 @@ export function App() {
       // Ignore storage errors
     }
   };
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showAuth, setShowAuth] = useState(false);
-  const [authMsg, setAuthMsg] = useState<string | null>(null);
 
   const [meals, setMeals] = useState<MealLog[]>([]);
   const [workouts, setWorkouts] = useState<GymWorkout[]>([]);
@@ -51,45 +46,10 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
-    supabase.auth.getUser().then(({ data }) => {
-      if (data.user) {
-        setUserId(data.user.id);
-        setUsername(data.user.email?.split('@')[0] || 'athlete');
-      }
-    });
-  }, []);
-
-  useEffect(() => {
     fetchMeals(userId).then(setMeals);
     fetchGymWorkouts(userId).then(setWorkouts);
     fetchFeedActivities().then(setActivities);
-  }, [userId]);
-
-  const handleAuth = async (mode: 'signin' | 'signup') => {
-    if (!supabase) return;
-    setAuthMsg(null);
-    const fn =
-      mode === 'signin'
-        ? supabase.auth.signInWithPassword({ email, password })
-        : supabase.auth.signUp({ email, password });
-    const { data, error } = await fn;
-    if (error) {
-      setAuthMsg(error.message);
-      return;
-    }
-    if (data.user) {
-      setUserId(data.user.id);
-      setUsername(data.user.email?.split('@')[0] || 'athlete');
-      setShowAuth(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    await supabase?.auth.signOut();
-    setUserId('demo-user');
-    setUsername('athlete');
-  };
+  }, []);
 
   return (
     <div
@@ -107,31 +67,9 @@ export function App() {
             <BrandLogo className="h-7 w-7" />
             <span className="text-lg font-black tracking-tight">NIKAR</span>
           </div>
-
-          {isSupabaseConfigured && (
-            userId === 'demo-user' ? (
-              <button
-                onClick={() => setShowAuth(true)}
-                className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                Sign In
-              </button>
-            ) : (
-              <button
-                onClick={handleSignOut}
-                className="flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold"
-                style={{
-                  backgroundColor: 'var(--bg-card)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                @{username}
-              </button>
-            )
-          )}
+          <span className="text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
+            @{username || 'athlete'}
+          </span>
         </div>
       </header>
 
@@ -194,7 +132,6 @@ export function App() {
             onUnitChange={setUnit}
             username={username}
             onUsernameChange={handleUsernameChange}
-            isCloudConnected={isSupabaseConfigured && userId !== 'demo-user'}
           />
         )}
       </main>
@@ -223,68 +160,6 @@ export function App() {
           ))}
         </div>
       </nav>
-
-      {showAuth && (
-        <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/80 p-4">
-          <div
-            className="w-full max-w-sm space-y-3 rounded-2xl border p-5"
-            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
-          >
-            <h3 className="text-lg font-bold">Cloud Sync Account</h3>
-            <input
-              type="email"
-              placeholder="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-xl border px-3 py-2 text-sm"
-              style={{
-                backgroundColor: 'var(--bg-elevated)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
-            />
-            <input
-              type="password"
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-xl border px-3 py-2 text-sm"
-              style={{
-                backgroundColor: 'var(--bg-elevated)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
-            />
-            {authMsg && <p className="text-xs font-bold">{authMsg}</p>}
-            <div className="flex gap-2">
-              <button
-                onClick={() => handleAuth('signin')}
-                className="flex-1 rounded-xl py-2 text-sm font-bold"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
-              >
-                Sign In
-              </button>
-              <button
-                onClick={() => handleAuth('signup')}
-                className="flex-1 rounded-xl border py-2 text-sm font-bold"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                Sign Up
-              </button>
-            </div>
-            <button
-              onClick={() => setShowAuth(false)}
-              className="w-full text-center text-xs"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

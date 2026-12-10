@@ -1,5 +1,5 @@
 import React from 'react';
-import { Flame, Moon, Settings, ShieldCheck, Smartphone, Sun } from 'lucide-react';
+import { Flame, Moon, Settings, Sun } from 'lucide-react';
 
 interface Props {
   theme: 'stealth' | 'energetic';
@@ -12,7 +12,6 @@ interface Props {
   onUnitChange: (val: 'km' | 'mi') => void;
   username: string;
   onUsernameChange: (val: string) => void;
-  isCloudConnected: boolean;
 }
 
 export const SettingsView: React.FC<Props> = ({
@@ -26,7 +25,6 @@ export const SettingsView: React.FC<Props> = ({
   onUnitChange,
   username,
   onUsernameChange,
-  isCloudConnected,
 }) => {
   return (
     <div className="space-y-4">
@@ -136,27 +134,6 @@ export const SettingsView: React.FC<Props> = ({
             Switch
           </span>
         </button>
-      </div>
-
-      <div
-        className="rounded-2xl border p-4 text-xs"
-        style={{
-          backgroundColor: 'var(--bg-card)',
-          borderColor: 'var(--border-subtle)',
-          color: 'var(--text-muted)',
-        }}
-      >
-        <div className="mb-1 flex items-center gap-2 font-bold" style={{ color: 'var(--text-primary)' }}>
-          <ShieldCheck className="h-4 w-4" />
-          App &amp; Backup
-        </div>
-        <p>
-          History Backup: {isCloudConnected ? 'Synced to your account' : 'Saved automatically on this device'}
-        </p>
-        <p className="mt-1 flex items-center gap-1">
-          <Smartphone className="h-3.5 w-3.5" />
-          Mobile Ready (Android &amp; iOS)
-        </p>
       </div>
     </div>
   );
