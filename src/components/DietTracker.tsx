@@ -29,7 +29,26 @@ export const DietTracker: React.FC<Props> = ({
   const [protein, setProtein] = useState('');
   const [carbs, setCarbs] = useState('');
   const [fat, setFat] = useState('');
-  const [waterMl, setWaterMl] = useState(0);
+  const todayKey = `nikar_water_${new Date().toISOString().slice(0, 10)}`;
+  const [waterMl, setWaterMl] = useState<number>(() => {
+    try {
+      return Number(localStorage.getItem(todayKey)) || 0;
+    } catch {
+      return 0;
+    }
+  });
+
+  const updateWater = (delta: number) => {
+    setWaterMl((prev) => {
+      const next = Math.max(0, prev + delta);
+      try {
+        localStorage.setItem(todayKey, String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const totalCalories = meals.reduce((sum, m) => sum + m.calories, 0);
   const totalProtein = meals.reduce((sum, m) => sum + m.protein, 0);
@@ -150,14 +169,24 @@ export const DietTracker: React.FC<Props> = ({
             Water: {waterMl} / {waterGoalMl} ml
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => setWaterMl((w) => w + 250)}
-          className="rounded-lg px-3 py-1.5 text-xs font-bold"
-          style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
-        >
-          +250 ml
-        </button>
+        <div className="flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => updateWater(-250)}
+            className="rounded-lg border px-2.5 py-1.5 text-xs font-bold"
+            style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+          >
+            -250
+          </button>
+          <button
+            type="button"
+            onClick={() => updateWater(250)}
+            className="rounded-lg px-3 py-1.5 text-xs font-bold"
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+          >
+            +250 ml
+          </button>
+        </div>
       </div>
 
       <form

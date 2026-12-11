@@ -1,4 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import { Download, Image as ImageIcon, Share2, Video, X } from 'lucide-react';
 import type { GpsActivity } from '../types';
 import { formatDistance, formatPace } from '../lib/format';
@@ -144,8 +147,12 @@ export const InstagramShareModal: React.FC<Props> = ({
         const x = (width - bgImage.width * scale) / 2;
         const y = (height - bgImage.height * scale) / 2;
         ctx.drawImage(bgImage, x, y, bgImage.width * scale, bgImage.height * scale);
-        ctx.fillStyle = isEnergetic ? 'rgba(220, 38, 38, 0.35)' : 'rgba(0, 0, 0, 0.55)';
-        ctx.fillRect(0, 0, width, height);
+        // Subtle bottom gradient only so photo stays 100% crisp & unblurred
+        const grad = ctx.createLinearGradient(0, height * 0.55, 0, height);
+        grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0.72)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, height * 0.55, width, height * 0.45);
       } else {
         ctx.drawImage(getStaticBg(width, height), 0, 0);
       }
@@ -307,13 +314,13 @@ export const InstagramShareModal: React.FC<Props> = ({
     [activity, bgImage, bgVideo, getStaticBg, theme, unit]
   );
 
-  // Live preview loop
+  // Live preview loop (1080p for crisp photos, 720p for smooth video)
   useEffect(() => {
     if (recording) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    canvas.width = 720;
-    canvas.height = aspect === 'story' ? 1280 : 900;
+    canvas.width = bgVideo ? 720 : 1080;
+    canvas.height = aspect === 'story' ? (bgVideo ? 1280 : 1920) : bgVideo ? 900 : 1350;
 
     if (!bgVideo) {
       drawFrame(canvas, 1);
@@ -329,19 +336,46 @@ export const InstagramShareModal: React.FC<Props> = ({
     return () => cancelAnimationFrame(rafId);
   }, [aspect, bgVideo, drawFrame, recording]);
 
-  const exportImage = (share: boolean) => {
+  const shareFileNative = async (base64Data: string, fileName: string, title: string) => {
+    const saved = await Filesystem.writeFile({
+      path: fileName,
+      data: base64Data,
+      directory: Directory.Cache,
+    });
+    await Share.share({
+      title,
+      text: `Tracked with NIKAR — ${formatDistance(activity.distance_km, unit)}`,
+      url: saved.uri,
+      dialogTitle: 'Share your NIKAR activity',
+    });
+  };
+
+  const exportImage = async (share: boolean) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const dataUrl = canvas.toDataURL('image/png');
+    const fileName = `nikar-${activity.type}-${Date.now()}.png`;
+
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const base64 = dataUrl.split(',')[1];
+        await shareFileNative(base64, fileName, activity.title);
+      } catch {
+        setVideoError('Could not open share sheet. Try again.');
+      }
+      return;
+    }
+
     if (!share || !navigator.share) {
       const link = document.createElement('a');
-      link.download = `nikar-${activity.type}-${Date.now()}.png`;
-      link.href = canvas.toDataURL('image/png');
+      link.download = fileName;
+      link.href = dataUrl;
       link.click();
       return;
     }
     canvas.toBlob(async (blob) => {
       if (!blob) return;
-      const file = new File([blob], 'nikar-activity.png', { type: 'image/png' });
+      const file = new File([blob], fileName, { type: 'image/png' });
       try {
         await navigator.share({
           title: activity.title,
@@ -350,8 +384,8 @@ export const InstagramShareModal: React.FC<Props> = ({
         });
       } catch {
         const link = document.createElement('a');
-        link.download = `nikar-${activity.type}-${Date.now()}.png`;
-        link.href = canvas.toDataURL('image/png');
+        link.download = fileName;
+        link.href = dataUrl;
         link.click();
       }
     });
