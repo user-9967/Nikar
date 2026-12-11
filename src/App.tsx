@@ -82,7 +82,7 @@ export function App() {
         <div className="mx-auto flex max-w-lg items-center justify-between">
           <div className="flex items-center gap-2.5">
             <BrandLogo className="h-7 w-7" />
-            <span className="text-lg font-black tracking-tight">NIKAR</span>
+            <span className="font-brand text-lg font-extrabold">NIKAR</span>
           </div>
 
           <button

@@ -157,17 +157,24 @@ export const InstagramShareModal: React.FC<Props> = ({
         ctx.drawImage(getStaticBg(width, height), 0, 0);
       }
 
-      // 2. Branding Header
+      // 2. Sculpted Editorial Branding Header
       ctx.fillStyle = '#ffffff';
-      ctx.font = `900 ${Math.round(48 * s)}px system-ui, -apple-system, sans-serif`;
-      ctx.fillText('NIKAR', 72 * s, 110 * s);
+      ctx.font = `800 ${Math.round(52 * s)}px "Syne", system-ui, -apple-system, sans-serif`;
+      ctx.fillText('N I K A R', 72 * s, 112 * s);
 
-      ctx.fillStyle = isEnergetic ? '#000000' : '#d4d4d8';
-      ctx.font = `800 ${Math.round(32 * s)}px system-ui, -apple-system, sans-serif`;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.lineWidth = 2 * s;
+      ctx.beginPath();
+      ctx.moveTo(72 * s, 132 * s);
+      ctx.lineTo(290 * s, 132 * s);
+      ctx.stroke();
+
+      ctx.fillStyle = isEnergetic ? '#000000' : '#e4e4e7';
+      ctx.font = `700 ${Math.round(28 * s)}px "IBM Plex Mono", system-ui, monospace`;
       ctx.fillText(
         `@${activity.username || 'athlete'} • ${activity.type.toUpperCase()} • ${new Date(activity.created_at).toLocaleDateString()}`,
         72 * s,
-        165 * s
+        175 * s
       );
 
       // 3. Draw GPS Route Polyline + Animated Location Trail
@@ -304,11 +311,11 @@ export const InstagramShareModal: React.FC<Props> = ({
         ctx.fillText(stat.value, sx, cardY + 175 * s);
       });
 
-      // 5. App watermark
-      ctx.fillStyle = isEnergetic ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.6)';
-      ctx.font = `700 ${Math.round(22 * s)}px system-ui, -apple-system, sans-serif`;
+      // 5. App watermark signature
+      ctx.fillStyle = isEnergetic ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.75)';
+      ctx.font = `700 ${Math.round(21 * s)}px "IBM Plex Mono", monospace`;
       ctx.textAlign = 'center';
-      ctx.fillText('TRACKED WITH NIKAR', width / 2, height - 42 * s);
+      ctx.fillText('TRACKED WITH NIKAR  •  IB PRODUCTS', width / 2, height - 42 * s);
       ctx.textAlign = 'left';
     },
     [activity, bgImage, bgVideo, getStaticBg, theme, unit]
@@ -345,9 +352,23 @@ export const InstagramShareModal: React.FC<Props> = ({
     await Share.share({
       title,
       text: `Tracked with NIKAR — ${formatDistance(activity.distance_km, unit)}`,
-      url: saved.uri,
-      dialogTitle: 'Share your NIKAR activity',
+      files: [saved.uri],
+      dialogTitle: 'Share your NIKAR Story',
     });
+  };
+
+  const saveFileNative = async (base64Data: string, fileName: string) => {
+    try {
+      await Filesystem.writeFile({
+        path: `NIKAR/${fileName}`,
+        data: base64Data,
+        directory: Directory.Documents,
+        recursive: true,
+      });
+      setVideoError(`Saved to Documents/NIKAR/${fileName}`);
+    } catch {
+      await shareFileNative(base64Data, fileName, activity.title);
+    }
   };
 
   const exportImage = async (share: boolean) => {
@@ -359,9 +380,13 @@ export const InstagramShareModal: React.FC<Props> = ({
     if (Capacitor.isNativePlatform()) {
       try {
         const base64 = dataUrl.split(',')[1];
-        await shareFileNative(base64, fileName, activity.title);
+        if (share) {
+          await shareFileNative(base64, fileName, activity.title);
+        } else {
+          await saveFileNative(base64, fileName);
+        }
       } catch {
-        setVideoError('Could not open share sheet. Try again.');
+        setVideoError('Could not share/save image. Please try again.');
       }
       return;
     }
@@ -428,11 +453,31 @@ export const InstagramShareModal: React.FC<Props> = ({
     recorder.onstop = async () => {
       const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
       const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
-      const file = new File([blob], `nikar-story-${Date.now()}.${ext}`, { type: blob.type });
+      const fileName = `nikar-story-${Date.now()}.${ext}`;
+      const file = new File([blob], fileName, { type: blob.type });
 
       setRecording(false);
       setProgress(100);
       drawFrame(canvas, 1);
+
+      if (Capacitor.isNativePlatform()) {
+        const reader = new FileReader();
+        reader.onloadend = async () => {
+          const dataUrl = reader.result as string;
+          const base64 = dataUrl.split(',')[1];
+          try {
+            if (share) {
+              await shareFileNative(base64, fileName, 'NIKAR Story');
+            } else {
+              await saveFileNative(base64, fileName);
+            }
+          } catch {
+            setVideoError('Could not share/save video on this device.');
+          }
+        };
+        reader.readAsDataURL(blob);
+        return;
+      }
 
       if (share && navigator.share && navigator.canShare?.({ files: [file] })) {
         try {

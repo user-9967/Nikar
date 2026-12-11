@@ -8,6 +8,7 @@ export interface ReminderSettings {
 }
 
 const REMINDER_KEY = 'nikar_reminders_v1';
+const CHANNEL_ID = 'nikar-reminders-v2';
 
 export function loadReminderSettings(): ReminderSettings {
   try {
@@ -28,9 +29,51 @@ export function saveReminderSettings(settings: ReminderSettings) {
   }
 }
 
+function playInAppChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + i * 0.08);
+      gain.gain.setValueAtTime(0.12, now + i * 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.25);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.08);
+      osc.stop(now + i * 0.08 + 0.26);
+    });
+  } catch {
+    // Ignore audio context errors
+  }
+}
+
+async function ensureChannel() {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await LocalNotifications.createChannel({
+      id: CHANNEL_ID,
+      name: 'NIKAR Reminders',
+      description: 'Daily training and hydration reminders',
+      importance: 5,
+      visibility: 1,
+      vibration: true,
+    });
+  } catch {
+    // Channel already exists or unsupported
+  }
+}
+
 export async function requestReminderPermission(): Promise<boolean> {
   if (Capacitor.isNativePlatform()) {
     try {
+      await ensureChannel();
+      const current = await LocalNotifications.checkPermissions();
+      if (current.display === 'granted') return true;
       const res = await LocalNotifications.requestPermissions();
       return res.display === 'granted';
     } catch {
@@ -38,6 +81,7 @@ export async function requestReminderPermission(): Promise<boolean> {
     }
   }
   if ('Notification' in window) {
+    if (Notification.permission === 'granted') return true;
     const perm = await Notification.requestPermission();
     return perm === 'granted';
   }
@@ -49,15 +93,20 @@ export async function applyReminderSchedule(settings: ReminderSettings): Promise
 
   if (Capacitor.isNativePlatform()) {
     try {
-      await LocalNotifications.cancel({ notifications: [{ id: 101 }, { id: 102 }] });
+      await ensureChannel();
+      await LocalNotifications.cancel({ notifications: [{ id: 101 }, { id: 102 }] }).catch(
+        () => {}
+      );
       if (!settings.enabled && !settings.hydrationEnabled) return true;
 
       const granted = await requestReminderPermission();
       if (!granted) return false;
 
       const [hourStr, minStr] = settings.time.split(':');
-      const hour = Number(hourStr) || 7;
-      const minute = Number(minStr) || 0;
+      const parsedHour = Number(hourStr);
+      const parsedMin = Number(minStr);
+      const hour = Number.isFinite(parsedHour) ? parsedHour : 7;
+      const minute = Number.isFinite(parsedMin) ? parsedMin : 0;
 
       const toSchedule = [];
       if (settings.enabled) {
@@ -65,6 +114,9 @@ export async function applyReminderSchedule(settings: ReminderSettings): Promise
           id: 101,
           title: 'NIKAR Daily Training',
           body: 'Time to log your run, workout, and meals. Stay consistent!',
+          channelId: CHANNEL_ID,
+          foreground: true,
+          isExactNotification: false,
           schedule: { on: { hour, minute }, repeats: true },
         });
       }
@@ -73,7 +125,10 @@ export async function applyReminderSchedule(settings: ReminderSettings): Promise
           id: 102,
           title: 'NIKAR Hydration Check',
           body: 'Drink 250 ml of water to stay on target today.',
-          schedule: { every: 'hour' as const, count: 12 },
+          channelId: CHANNEL_ID,
+          foreground: true,
+          isExactNotification: false,
+          schedule: { every: 'hour' as const, repeats: true },
         });
       }
       if (toSchedule.length > 0) {
@@ -94,15 +149,20 @@ export async function applyReminderSchedule(settings: ReminderSettings): Promise
 export async function sendTestReminder(): Promise<boolean> {
   if (Capacitor.isNativePlatform()) {
     try {
+      await ensureChannel();
       const granted = await requestReminderPermission();
       if (!granted) return false;
+      playInAppChime();
       await LocalNotifications.schedule({
         notifications: [
           {
             id: 999,
             title: 'NIKAR Reminder Active',
             body: 'Your daily workout & routine reminders are ready!',
-            schedule: { at: new Date(Date.now() + 1500) },
+            channelId: CHANNEL_ID,
+            foreground: true,
+            isExactNotification: false,
+            schedule: { at: new Date(Date.now() + 1200) },
           },
         ],
       });
@@ -114,6 +174,7 @@ export async function sendTestReminder(): Promise<boolean> {
   if ('Notification' in window) {
     const granted = await requestReminderPermission();
     if (!granted) return false;
+    playInAppChime();
     new Notification('NIKAR Reminder Active', {
       body: 'Your daily workout & routine reminders are ready!',
     });

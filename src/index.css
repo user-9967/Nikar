@@ -39,6 +39,11 @@
     font-family: 'IBM Plex Mono', monospace;
   }
 
+  .font-brand {
+    font-family: 'Syne', 'Cinzel', sans-serif;
+    letter-spacing: 0.18em;
+  }
+
   input::placeholder,
   textarea::placeholder {
     color: var(--text-muted);

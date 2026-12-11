@@ -262,6 +262,21 @@ export const GpsTracker: React.FC<Props> = ({
 
   const startTracking = async () => {
     setGpsError(null);
+    if (gpsStatus !== 'ready') {
+      await locateUser();
+      if (Capacitor.isNativePlatform()) {
+        try {
+          const perm = await Geolocation.requestPermissions();
+          if (perm.location === 'denied' && perm.coarseLocation === 'denied') {
+            setGpsStatus('denied');
+            setGpsError('Location access is required to start tracking. Tap Allow when prompted.');
+            return;
+          }
+        } catch {
+          // Continue to watchPosition check
+        }
+      }
+    }
     await stopPreviewWatch();
 
     const initialRoute: [number, number][] = markerRef.current
@@ -474,7 +489,31 @@ export const GpsTracker: React.FC<Props> = ({
         </div>
       </div>
 
-      {gpsError && (
+      {!tracking && gpsStatus !== 'ready' && (
+        <div
+          className="flex items-center justify-between gap-2 rounded-xl border p-3 text-xs"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <span className="flex items-center gap-2 font-bold">
+            <MapPin className="h-4 w-4 shrink-0" />
+            {gpsError || 'Location access needed for live GPS tracking.'}
+          </span>
+          <button
+            type="button"
+            onClick={locateUser}
+            className="shrink-0 rounded-lg px-3 py-1.5 font-bold"
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+          >
+            Allow GPS
+          </button>
+        </div>
+      )}
+
+      {gpsError && gpsStatus === 'ready' && (
         <div
           className="flex items-center justify-between gap-2 rounded-xl border p-3 text-xs"
           style={{

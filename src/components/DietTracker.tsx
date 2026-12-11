@@ -1,7 +1,12 @@
-import React, { useState } from 'react';
-import { Droplets, Pencil, Plus, Trash2, Utensils } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Droplets, Pencil, Plus, Sparkles, Trash2, Utensils } from 'lucide-react';
 import type { MealLog } from '../types';
 import { deleteMeal, saveMeal, updateMeal } from '../lib/storage';
+import {
+  calculateFoodNutrition,
+  FOOD_DATABASE,
+  type QuantityUnit,
+} from '../lib/nutrition';
 
 interface Props {
   userId: string;
@@ -23,12 +28,19 @@ export const DietTracker: React.FC<Props> = ({
   onMealDeleted,
 }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [entryMode, setEntryMode] = useState<'auto' | 'manual'>('auto');
+
   const [name, setName] = useState('');
+  const [quantity, setQuantity] = useState('100');
+  const [qtyUnit, setQtyUnit] = useState<QuantityUnit>('g');
   const [mealType, setMealType] = useState<MealLog['meal_type']>('breakfast');
+
   const [calories, setCalories] = useState('');
   const [protein, setProtein] = useState('');
   const [carbs, setCarbs] = useState('');
   const [fat, setFat] = useState('');
+  const [matchedFood, setMatchedFood] = useState<string | null>(null);
+
   const todayKey = `nikar_water_${new Date().toISOString().slice(0, 10)}`;
   const [waterMl, setWaterMl] = useState<number>(() => {
     try {
@@ -37,6 +49,26 @@ export const DietTracker: React.FC<Props> = ({
       return 0;
     }
   });
+
+  useEffect(() => {
+    if (entryMode !== 'auto') return;
+    const calc = calculateFoodNutrition(name, Number(quantity) || 0, qtyUnit);
+    if (calc) {
+      setMatchedFood(calc.matchedFood);
+      setCalories(String(calc.calories));
+      setProtein(String(calc.protein));
+      setCarbs(String(calc.carbs));
+      setFat(String(calc.fat));
+    } else {
+      setMatchedFood(null);
+      if (!editingId) {
+        setCalories('');
+        setProtein('');
+        setCarbs('');
+        setFat('');
+      }
+    }
+  }, [name, quantity, qtyUnit, entryMode, editingId]);
 
   const updateWater = (delta: number) => {
     setWaterMl((prev) => {
@@ -58,15 +90,21 @@ export const DietTracker: React.FC<Props> = ({
   const resetForm = () => {
     setEditingId(null);
     setName('');
+    setQuantity('100');
+    setQtyUnit('g');
     setCalories('');
     setProtein('');
     setCarbs('');
     setFat('');
+    setMatchedFood(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !calories) return;
+
+    const displayName =
+      entryMode === 'auto' && !editingId ? `${name.trim()} (${quantity}${qtyUnit})` : name.trim();
 
     if (editingId) {
       const existing = meals.find((m) => m.id === editingId);
@@ -74,7 +112,7 @@ export const DietTracker: React.FC<Props> = ({
         const updated = await updateMeal(
           {
             ...existing,
-            name: name.trim(),
+            name: displayName,
             meal_type: mealType,
             calories: Number(calories),
             protein: Number(protein) || 0,
@@ -92,7 +130,7 @@ export const DietTracker: React.FC<Props> = ({
     const saved = await saveMeal(
       {
         user_id: userId,
-        name: name.trim(),
+        name: displayName,
         meal_type: mealType,
         calories: Number(calories),
         protein: Number(protein) || 0,
@@ -107,6 +145,7 @@ export const DietTracker: React.FC<Props> = ({
 
   const startEdit = (meal: MealLog) => {
     setEditingId(meal.id);
+    setEntryMode('manual');
     setName(meal.name);
     setMealType(meal.meal_type);
     setCalories(String(meal.calories));
@@ -159,6 +198,7 @@ export const DietTracker: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Hydration Tracker */}
       <div
         className="flex items-center justify-between rounded-2xl border px-4 py-3"
         style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
@@ -189,37 +229,94 @@ export const DietTracker: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Diet Note (Auto-Calculate or Manual) */}
       <form
         onSubmit={handleSubmit}
         className="space-y-3 rounded-2xl border p-4"
         style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
       >
-        <div className="flex items-center justify-between text-sm font-bold">
-          <span className="flex items-center gap-2">
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-2 text-sm font-bold">
             <Utensils className="h-4 w-4" />
-            {editingId ? 'Edit Meal' : 'Log Meal'}
+            {editingId ? 'Edit Diet Note' : 'Diet Note'}
           </span>
-          {editingId && (
-            <button
-              type="button"
-              onClick={resetForm}
-              className="text-xs underline"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              Cancel Edit
-            </button>
-          )}
+          <div className="flex gap-1">
+            {(['auto', 'manual'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setEntryMode(m)}
+                className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold uppercase transition"
+                style={
+                  entryMode === m
+                    ? { backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }
+                    : { backgroundColor: 'var(--bg-elevated)', color: 'var(--text-muted)' }
+                }
+              >
+                {m === 'auto' && <Sparkles className="h-3 w-3" />}
+                {m}
+              </button>
+            ))}
+          </div>
         </div>
+
+        {editingId && (
+          <button
+            type="button"
+            onClick={resetForm}
+            className="text-xs underline"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            Cancel Edit
+          </button>
+        )}
+
         <div className="grid grid-cols-2 gap-2">
           <input
             type="text"
-            placeholder="Meal name (e.g. Oats & Eggs)"
+            list="nikar-foods"
+            placeholder="Food (e.g. Chicken, Eggs, Oats, Rice)"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="col-span-2 rounded-xl border px-3 py-2 text-sm focus:outline-none"
+            className="col-span-2 rounded-xl border px-3 py-2 text-sm font-semibold focus:outline-none"
             style={inputStyle}
             required
           />
+          <datalist id="nikar-foods">
+            {FOOD_DATABASE.map((f) => (
+              <option key={f.name} value={f.name} />
+            ))}
+          </datalist>
+
+          {entryMode === 'auto' && (
+            <>
+              <input
+                type="number"
+                min="0"
+                step="any"
+                placeholder="Quantity"
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+                className="rounded-xl border px-3 py-2 text-sm font-bold focus:outline-none"
+                style={inputStyle}
+                required
+              />
+              <select
+                value={qtyUnit}
+                onChange={(e) => setQtyUnit(e.target.value as QuantityUnit)}
+                className="rounded-xl border px-3 py-2 text-sm font-bold focus:outline-none"
+                style={inputStyle}
+              >
+                <option value="g">grams (g)</option>
+                <option value="pcs">pieces (pcs)</option>
+                <option value="cup">cups</option>
+                <option value="scoop">scoops</option>
+                <option value="ml">ml</option>
+                <option value="tbsp">tbsp</option>
+              </select>
+            </>
+          )}
+
           <select
             value={mealType}
             onChange={(e) => setMealType(e.target.value as MealLog['meal_type'])}
@@ -231,20 +328,28 @@ export const DietTracker: React.FC<Props> = ({
             <option value="dinner">Dinner</option>
             <option value="snack">Snack</option>
           </select>
+
           <input
             type="number"
             placeholder="Calories (kcal)"
             value={calories}
-            onChange={(e) => setCalories(e.target.value)}
+            onChange={(e) => {
+              setEntryMode('manual');
+              setCalories(e.target.value);
+            }}
             className="rounded-xl border px-3 py-2 text-sm focus:outline-none"
             style={inputStyle}
             required
           />
+
           <input
             type="number"
             placeholder="Protein (g)"
             value={protein}
-            onChange={(e) => setProtein(e.target.value)}
+            onChange={(e) => {
+              setEntryMode('manual');
+              setProtein(e.target.value);
+            }}
             className="rounded-xl border px-3 py-2 text-sm focus:outline-none"
             style={inputStyle}
           />
@@ -253,7 +358,10 @@ export const DietTracker: React.FC<Props> = ({
               type="number"
               placeholder="Carbs (g)"
               value={carbs}
-              onChange={(e) => setCarbs(e.target.value)}
+              onChange={(e) => {
+                setEntryMode('manual');
+                setCarbs(e.target.value);
+              }}
               className="rounded-xl border px-2.5 py-2 text-sm focus:outline-none"
               style={inputStyle}
             />
@@ -261,12 +369,24 @@ export const DietTracker: React.FC<Props> = ({
               type="number"
               placeholder="Fat (g)"
               value={fat}
-              onChange={(e) => setFat(e.target.value)}
+              onChange={(e) => {
+                setEntryMode('manual');
+                setFat(e.target.value);
+              }}
               className="rounded-xl border px-2.5 py-2 text-sm focus:outline-none"
               style={inputStyle}
             />
           </div>
         </div>
+
+        {entryMode === 'auto' && name.trim() && (
+          <p className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
+            {matchedFood
+              ? `Auto-calculated from ${matchedFood} — edit any field or switch to Manual.`
+              : 'Food not in quick database — enter calories below or switch to Manual.'}
+          </p>
+        )}
+
         <button
           type="submit"
           className="flex w-full items-center justify-center gap-1.5 rounded-xl py-2.5 text-sm font-bold transition hover:opacity-90"
