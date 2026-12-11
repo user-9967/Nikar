@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Activity, Dumbbell, MapPin, Settings, Utensils } from 'lucide-react';
+import { Activity, Download, Dumbbell, MapPin, Settings, Utensils, X } from 'lucide-react';
 import type { GpsActivity, GymWorkout, MealLog } from './types';
 import { fetchFeedActivities, fetchGymWorkouts, fetchMeals } from './lib/storage';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
+import { checkForAppUpdate, type AppUpdateInfo } from './lib/updater';
 import {
   isOnboarded,
   loadProfile,
@@ -34,6 +35,7 @@ export function App() {
   const [profile, setProfile] = useState<AthleteProfile>(() => loadProfile());
   const [reminders, setReminders] = useState<ReminderSettings>(() => loadReminderSettings());
   const [userId, setUserId] = useState<string>('demo-user');
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
 
   const [meals, setMeals] = useState<MealLog[]>([]);
   const [workouts, setWorkouts] = useState<GymWorkout[]>([]);
@@ -52,6 +54,9 @@ export function App() {
 
   useEffect(() => {
     runAutomaticDailyBackupIfAuthorized();
+    checkForAppUpdate().then((info) => {
+      if (info) setUpdateInfo(info);
+    });
     if (isSupabaseConfigured && supabase) {
       supabase.auth.getUser().then(({ data }) => {
         const uid = data.user?.id || 'demo-user';
@@ -103,6 +108,37 @@ export function App() {
       </header>
 
       <main className="relative z-10 mx-auto max-w-lg space-y-4 p-4">
+        {updateInfo && (
+          <div
+            className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+          >
+            <span className="font-mono-stats font-bold">
+              v{updateInfo.version} update available
+            </span>
+            <div className="flex items-center gap-1.5">
+              <a
+                href={updateInfo.downloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+              >
+                <Download className="h-3 w-3" />
+                Update
+              </a>
+              <button
+                type="button"
+                onClick={() => setUpdateInfo(null)}
+                aria-label="Dismiss update"
+                className="rounded p-1 opacity-70 hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {tab === 'gps' && (
           <GpsTracker
             userId={userId}

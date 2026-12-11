@@ -6,6 +6,7 @@ import {
   type ReminderSettings,
 } from '../lib/notifications';
 import { CreatorFooter } from './CreatorFooter';
+import { APP_VERSION } from '../lib/updater';
 
 interface Props {
   theme: 'stealth' | 'energetic';
@@ -254,6 +255,10 @@ export const SettingsView: React.FC<Props> = ({
             </span>
           </button>
         </div>
+
+        <p className="font-mono-stats text-center text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          NIKAR v{APP_VERSION}
+        </p>
 
         <CreatorFooter />
       </div>
