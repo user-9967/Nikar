@@ -1,0 +1,49 @@
+name: Publish Live OTA Update
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'android/**'
+      - 'README.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-ota:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Build web bundle
+        run: |
+          npm ci
+          npm run build
+
+      - name: Package OTA bundle & version
+        id: ota
+        run: |
+          BASE_VER=$(node -p "require('./package.json').version")
+          OTA_VER="${BASE_VER}.${{ github.run_number }}"
+          echo "version=${OTA_VER}" >> $GITHUB_OUTPUT
+          (cd dist && zip -r ../ota-bundle.zip .)
+
+      - name: Publish rolling ota-live release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ota-live
+          name: OTA v${{ steps.ota.outputs.version }}
+          prerelease: true
+          make_latest: false
+          body: "Automatic Over-The-Air web bundle update (${{ steps.ota.outputs.version }}) for NIKAR Android."
+          files: ota-bundle.zip
