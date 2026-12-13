@@ -8,7 +8,8 @@ export interface ReminderSettings {
 }
 
 const REMINDER_KEY = 'nikar_reminders_v1';
-const CHANNEL_ID = 'nikar-reminders-v2';
+const CHANNEL_ID = 'nikar-reminders-v3';
+const SOUND_FILE = 'nikar_chime.wav';
 
 export function loadReminderSettings(): ReminderSettings {
   try {
@@ -29,7 +30,7 @@ export function saveReminderSettings(settings: ReminderSettings) {
   }
 }
 
-function playInAppChime() {
+export function playAlertChime() {
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
@@ -40,7 +41,7 @@ function playInAppChime() {
       const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, now + i * 0.08);
-      gain.gain.setValueAtTime(0.12, now + i * 0.08);
+      gain.gain.setValueAtTime(0.18, now + i * 0.08);
       gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.25);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -52,15 +53,32 @@ function playInAppChime() {
   }
 }
 
+export function initNotificationListeners(): () => void {
+  if (!Capacitor.isNativePlatform()) return () => {};
+  let removeFn: (() => Promise<void>) | null = null;
+  LocalNotifications.addListener('localNotificationReceived', () => {
+    playAlertChime();
+  })
+    .then((handle) => {
+      removeFn = () => handle.remove();
+    })
+    .catch(() => {});
+
+  return () => {
+    if (removeFn) removeFn().catch(() => {});
+  };
+}
+
 async function ensureChannel() {
   if (!Capacitor.isNativePlatform()) return;
   try {
     await LocalNotifications.createChannel({
       id: CHANNEL_ID,
       name: 'NIKAR Reminders',
-      description: 'Daily training and hydration reminders',
+      description: 'Daily training and hydration reminders with alert sound',
       importance: 5,
       visibility: 1,
+      sound: SOUND_FILE,
       vibration: true,
     });
   } catch {
@@ -115,6 +133,7 @@ export async function applyReminderSchedule(settings: ReminderSettings): Promise
           title: 'NIKAR Daily Training',
           body: 'Time to log your run, workout, and meals. Stay consistent!',
           channelId: CHANNEL_ID,
+          sound: SOUND_FILE,
           foreground: true,
           isExactNotification: false,
           schedule: { on: { hour, minute }, repeats: true },
@@ -126,6 +145,7 @@ export async function applyReminderSchedule(settings: ReminderSettings): Promise
           title: 'NIKAR Hydration Check',
           body: 'Drink 250 ml of water to stay on target today.',
           channelId: CHANNEL_ID,
+          sound: SOUND_FILE,
           foreground: true,
           isExactNotification: false,
           schedule: { every: 'hour' as const, repeats: true },
@@ -152,7 +172,7 @@ export async function sendTestReminder(): Promise<boolean> {
       await ensureChannel();
       const granted = await requestReminderPermission();
       if (!granted) return false;
-      playInAppChime();
+      playAlertChime();
       await LocalNotifications.schedule({
         notifications: [
           {
@@ -160,6 +180,7 @@ export async function sendTestReminder(): Promise<boolean> {
             title: 'NIKAR Reminder Active',
             body: 'Your daily workout & routine reminders are ready!',
             channelId: CHANNEL_ID,
+            sound: SOUND_FILE,
             foreground: true,
             isExactNotification: false,
             schedule: { at: new Date(Date.now() + 1200) },
@@ -174,7 +195,7 @@ export async function sendTestReminder(): Promise<boolean> {
   if ('Notification' in window) {
     const granted = await requestReminderPermission();
     if (!granted) return false;
-    playInAppChime();
+    playAlertChime();
     new Notification('NIKAR Reminder Active', {
       body: 'Your daily workout & routine reminders are ready!',
     });

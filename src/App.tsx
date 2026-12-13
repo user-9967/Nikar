@@ -13,7 +13,11 @@ import {
   saveStoragePreferences,
   type AthleteProfile,
 } from './lib/backup';
-import { loadReminderSettings, type ReminderSettings } from './lib/notifications';
+import {
+  initNotificationListeners,
+  loadReminderSettings,
+  type ReminderSettings,
+} from './lib/notifications';
 import { GpsTracker } from './components/GpsTracker';
 import { DietTracker } from './components/DietTracker';
 import { GymTracker } from './components/GymTracker';
@@ -53,6 +57,7 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    const cleanupNotifications = initNotificationListeners();
     runAutomaticDailyBackupIfAuthorized();
     checkForAppUpdate().then((info) => {
       if (info) setUpdateInfo(info);
@@ -66,6 +71,7 @@ export function App() {
     } else {
       reloadAllData('demo-user');
     }
+    return cleanupNotifications;
   }, []);
 
   const updateProfile = (next: AthleteProfile) => {

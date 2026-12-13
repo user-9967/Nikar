@@ -1,7 +1,19 @@
-import React, { useEffect, useState } from 'react';
-import { Dumbbell, Flame, Pause, Pencil, Play, Plus, Timer, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  Dumbbell,
+  Flame,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  RotateCcw,
+  Timer,
+  Trash2,
+} from 'lucide-react';
 import type { GymWorkout } from '../types';
 import { deleteGymWorkout, saveGymWorkout, updateGymWorkout } from '../lib/storage';
+import { playAlertChime } from '../lib/notifications';
 
 interface Props {
   userId: string;
@@ -9,6 +21,59 @@ interface Props {
   onWorkoutAdded: (w: GymWorkout) => void;
   onWorkoutUpdated: (w: GymWorkout) => void;
   onWorkoutDeleted: (id: string) => void;
+}
+
+interface PersistedGymTimer {
+  running: boolean;
+  startedAt: number | null;
+  accumulatedMs: number;
+  restEndsAt: number | null;
+}
+
+const GYM_TIMER_KEY = 'nikar_gym_timer_v1';
+
+const QUICK_SPLITS = [
+  { label: 'Push', title: 'Push Day', exercise: 'Bench Press' },
+  { label: 'Pull', title: 'Pull Day', exercise: 'Lat Pulldown' },
+  { label: 'Legs', title: 'Legs Day', exercise: 'Barbell Squats' },
+  { label: 'Full Body', title: 'Full Body', exercise: 'Deadlift' },
+  { label: 'Core', title: 'Core & Conditioning', exercise: 'Plank & Burpees' },
+];
+
+function loadTimerState(): PersistedGymTimer {
+  try {
+    const raw = localStorage.getItem(GYM_TIMER_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PersistedGymTimer>;
+      return {
+        running: Boolean(parsed.running),
+        startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : null,
+        accumulatedMs: typeof parsed.accumulatedMs === 'number' ? parsed.accumulatedMs : 0,
+        restEndsAt: typeof parsed.restEndsAt === 'number' ? parsed.restEndsAt : null,
+      };
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return { running: false, startedAt: null, accumulatedMs: 0, restEndsAt: null };
+}
+
+function saveTimerState(state: PersistedGymTimer) {
+  try {
+    localStorage.setItem(GYM_TIMER_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function computeElapsedSec(state: PersistedGymTimer, now = Date.now()): number {
+  const activeMs = state.running && state.startedAt ? Math.max(0, now - state.startedAt) : 0;
+  return Math.floor((state.accumulatedMs + activeMs) / 1000);
+}
+
+function computeRestSec(state: PersistedGymTimer, now = Date.now()): number {
+  if (!state.restEndsAt) return 0;
+  return Math.max(0, Math.ceil((state.restEndsAt - now) / 1000));
 }
 
 export const GymTracker: React.FC<Props> = ({
@@ -23,30 +88,105 @@ export const GymTracker: React.FC<Props> = ({
   const [exerciseName, setExerciseName] = useState('');
   const [reps, setReps] = useState('10');
   const [weight, setWeight] = useState('40');
-  const [duration, setDuration] = useState('45');
-  const [restSec, setRestSec] = useState(0);
 
-  // Live Gym Workout Stopwatch
-  const [gymRunning, setGymRunning] = useState(false);
-  const [gymElapsedSec, setGymElapsedSec] = useState(0);
+  // Wall-clock persisted Gym & Rest Timers (never stop on tab switch or screen lock)
+  const [timerState, setTimerState] = useState<PersistedGymTimer>(() => loadTimerState());
+  const [gymElapsedSec, setGymElapsedSec] = useState<number>(() =>
+    computeElapsedSec(loadTimerState())
+  );
+  const [restSec, setRestSec] = useState<number>(() => computeRestSec(loadTimerState()));
+  const [duration, setDuration] = useState<string>(() => {
+    const initSec = computeElapsedSec(loadTimerState());
+    return initSec > 0 ? String(Math.max(1, Math.round(initSec / 60))) : '45';
+  });
+
+  const prevRestRef = useRef(restSec);
+
+  const updateTimer = (updater: (prev: PersistedGymTimer) => PersistedGymTimer) => {
+    setTimerState((prev) => {
+      const next = updater(prev);
+      saveTimerState(next);
+      return next;
+    });
+  };
 
   useEffect(() => {
-    if (restSec <= 0) return;
-    const t = setInterval(() => setRestSec((s) => Math.max(0, s - 1)), 1000);
-    return () => clearInterval(t);
-  }, [restSec]);
+    const syncClock = () => {
+      const now = Date.now();
+      const nextElapsed = computeElapsedSec(timerState, now);
+      setGymElapsedSec(nextElapsed);
+      if (timerState.running && nextElapsed > 0) {
+        setDuration(String(Math.max(1, Math.round(nextElapsed / 60))));
+      }
 
-  useEffect(() => {
-    if (!gymRunning) return;
-    const t = setInterval(() => {
-      setGymElapsedSec((s) => {
-        const next = s + 1;
-        setDuration(String(Math.max(1, Math.round(next / 60))));
-        return next;
-      });
-    }, 1000);
-    return () => clearInterval(t);
-  }, [gymRunning]);
+      const nextRest = computeRestSec(timerState, now);
+      setRestSec(nextRest);
+      if (prevRestRef.current > 0 && nextRest === 0 && timerState.restEndsAt !== null) {
+        playAlertChime();
+        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          navigator.vibrate([180, 80, 180]);
+        }
+        updateTimer((s) => ({ ...s, restEndsAt: null }));
+      }
+      prevRestRef.current = nextRest;
+    };
+
+    syncClock();
+    if (!timerState.running && !timerState.restEndsAt) return;
+
+    const interval = setInterval(syncClock, 500);
+    document.addEventListener('visibilitychange', syncClock);
+    window.addEventListener('focus', syncClock);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', syncClock);
+      window.removeEventListener('focus', syncClock);
+    };
+  }, [timerState]);
+
+  const handleToggleGymTimer = () => {
+    const now = Date.now();
+    updateTimer((prev) => {
+      if (prev.running) {
+        const added = prev.startedAt ? Math.max(0, now - prev.startedAt) : 0;
+        return {
+          ...prev,
+          running: false,
+          startedAt: null,
+          accumulatedMs: prev.accumulatedMs + added,
+        };
+      }
+      return {
+        ...prev,
+        running: true,
+        startedAt: now,
+      };
+    });
+  };
+
+  const handleResetGymTimer = () => {
+    updateTimer((prev) => ({
+      ...prev,
+      running: false,
+      startedAt: null,
+      accumulatedMs: 0,
+    }));
+    setGymElapsedSec(0);
+    setDuration('45');
+  };
+
+  const handleStartRest = (sec: number) => {
+    const endsAt = Date.now() + sec * 1000;
+    prevRestRef.current = sec;
+    setRestSec(sec);
+    updateTimer((prev) => ({ ...prev, restEndsAt: endsAt }));
+  };
+
+  const handleStopRest = () => {
+    prevRestRef.current = 0;
+    setRestSec(0);
+    updateTimer((prev) => ({ ...prev, restEndsAt: null }));
+  };
 
   const liveCalories = Math.round((gymElapsedSec / 60) * 7);
   const estFormCalories = Math.round((Number(duration) || 45) * 7);
@@ -60,24 +200,27 @@ export const GymTracker: React.FC<Props> = ({
     setDuration('45');
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim() || !exerciseName.trim()) return;
-    const durMin = Number(duration) || 45;
+  const saveSession = async (useDefaultsIfBlank: boolean) => {
+    const finalTitle = title.trim() || (useDefaultsIfBlank ? 'Gym Session' : '');
+    const finalExercise = exerciseName.trim() || (useDefaultsIfBlank ? 'Strength Training' : '');
+    if (!finalTitle || !finalExercise) return;
+
+    const timerMin = gymElapsedSec > 0 ? Math.max(1, Math.round(gymElapsedSec / 60)) : 45;
+    const durMin = useDefaultsIfBlank ? timerMin : Number(duration) || 45;
     const burned = Math.round(durMin * 7);
 
-    if (editingId) {
+    if (editingId && !useDefaultsIfBlank) {
       const existing = workouts.find((w) => w.id === editingId);
       if (existing) {
         const updated = await updateGymWorkout(
           {
             ...existing,
-            title: title.trim(),
+            title: finalTitle,
             duration_min: durMin,
             calories_burned: burned,
             exercises: [
               {
-                name: exerciseName.trim(),
+                name: finalExercise,
                 sets: [{ reps: Number(reps) || 10, weight: Number(weight) || 0 }],
               },
             ],
@@ -93,12 +236,12 @@ export const GymTracker: React.FC<Props> = ({
     const saved = await saveGymWorkout(
       {
         user_id: userId,
-        title: title.trim(),
+        title: finalTitle,
         duration_min: durMin,
         calories_burned: burned,
         exercises: [
           {
-            name: exerciseName.trim(),
+            name: finalExercise,
             sets: [{ reps: Number(reps) || 10, weight: Number(weight) || 0 }],
           },
         ],
@@ -106,9 +249,13 @@ export const GymTracker: React.FC<Props> = ({
       userId
     );
     onWorkoutAdded(saved);
-    setGymRunning(false);
-    setGymElapsedSec(0);
+    handleResetGymTimer();
     resetForm();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveSession(false);
   };
 
   const startEdit = (w: GymWorkout) => {
@@ -143,9 +290,9 @@ export const GymTracker: React.FC<Props> = ({
 
   return (
     <div className="space-y-4">
-      {/* Live Gym Workout Stopwatch + Calories */}
+      {/* Live Gym Workout Stopwatch + 1-Tap Finish */}
       <div
-        className="flex items-center justify-between rounded-2xl border px-4 py-3"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-3"
         style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
       >
         <div>
@@ -159,56 +306,83 @@ export const GymTracker: React.FC<Props> = ({
             </span>
           </p>
         </div>
-        <div className="flex gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setGymRunning((r) => !r)}
+            onClick={handleToggleGymTimer}
             className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold"
             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
           >
-            {gymRunning ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            {gymRunning ? 'Pause' : 'Start'}
+            {timerState.running ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            {timerState.running ? 'Pause' : gymElapsedSec > 0 ? 'Resume' : 'Start'}
           </button>
           {gymElapsedSec > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setGymRunning(false);
-                setGymElapsedSec(0);
-              }}
-              className="rounded-lg border px-2.5 py-1.5 text-xs font-bold"
-              style={{
-                backgroundColor: 'var(--bg-elevated)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            >
-              Reset
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => saveSession(true)}
+                className="flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+                title="Finish timer and log workout"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Finish &amp; Log
+              </button>
+              <button
+                type="button"
+                onClick={handleResetGymTimer}
+                aria-label="Reset session timer"
+                className="rounded-lg border p-1.5 text-xs font-bold"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            </>
           )}
         </div>
       </div>
 
-      {/* Rest Timer */}
+      {/* Rest Timer with Audio Alert */}
       <div
-        className="flex items-center justify-between rounded-2xl border px-4 py-3"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-3"
         style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
       >
         <div className="flex items-center gap-2 text-sm font-bold">
           <Timer className="h-4 w-4" />
           <span className="font-mono-stats">{restSec > 0 ? `Rest: ${restSec}s` : 'Rest Timer'}</span>
         </div>
-        <div className="flex gap-1.5">
-          {[60, 90, 120].map((sec) => (
+        <div className="flex flex-wrap gap-1.5">
+          {[30, 60, 90, 120].map((sec) => (
             <button
               key={sec}
               type="button"
-              onClick={() => setRestSec(sec)}
+              onClick={() => handleStartRest(sec)}
               className="rounded-lg px-2.5 py-1 text-xs font-bold"
               style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
             >
               {sec}s
             </button>
           ))}
+          {restSec > 0 && (
+            <button
+              type="button"
+              onClick={handleStopRest}
+              className="rounded-lg border px-2.5 py-1 text-xs font-bold"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              Stop
+            </button>
+          )}
         </div>
       </div>
 
@@ -226,6 +400,31 @@ export const GymTracker: React.FC<Props> = ({
             <Flame className="h-3.5 w-3.5" />~{estFormCalories} kcal
           </span>
         </div>
+
+        {/* 1-Tap Quick Split Presets */}
+        {!editingId && (
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_SPLITS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => {
+                  setTitle(preset.title);
+                  setExerciseName(preset.exercise);
+                }}
+                className="rounded-full border px-2.5 py-1 text-[11px] font-bold transition hover:opacity-80"
+                style={{
+                  backgroundColor: title === preset.title ? 'var(--accent)' : 'var(--bg-elevated)',
+                  color: title === preset.title ? 'var(--accent-text)' : 'var(--text-primary)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {editingId && (
           <button
             type="button"
@@ -236,6 +435,7 @@ export const GymTracker: React.FC<Props> = ({
             Cancel Edit
           </button>
         )}
+
         <div className="grid grid-cols-2 gap-2">
           <input
             type="text"
@@ -255,30 +455,45 @@ export const GymTracker: React.FC<Props> = ({
             style={inputStyle}
             required
           />
-          <input
-            type="number"
-            placeholder="Weight (kg)"
-            value={weight}
-            onChange={(e) => setWeight(e.target.value)}
-            className="rounded-xl border px-3 py-2 text-sm focus:outline-none"
-            style={inputStyle}
-          />
-          <input
-            type="number"
-            placeholder="Reps"
-            value={reps}
-            onChange={(e) => setReps(e.target.value)}
-            className="rounded-xl border px-3 py-2 text-sm focus:outline-none"
-            style={inputStyle}
-          />
-          <input
-            type="number"
-            placeholder="Duration (min)"
-            value={duration}
-            onChange={(e) => setDuration(e.target.value)}
-            className="col-span-2 rounded-xl border px-3 py-2 text-sm focus:outline-none"
-            style={inputStyle}
-          />
+          <div>
+            <label className="mb-1 block text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
+              Weight (kg)
+            </label>
+            <input
+              type="number"
+              placeholder="40"
+              value={weight}
+              onChange={(e) => setWeight(e.target.value)}
+              className="w-full rounded-xl border px-3 py-2 text-sm focus:outline-none"
+              style={inputStyle}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
+              Reps
+            </label>
+            <input
+              type="number"
+              placeholder="10"
+              value={reps}
+              onChange={(e) => setReps(e.target.value)}
+              className="w-full rounded-xl border px-3 py-2 text-sm focus:outline-none"
+              style={inputStyle}
+            />
+          </div>
+          <div className="col-span-2">
+            <label className="mb-1 block text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
+              Duration (min)
+            </label>
+            <input
+              type="number"
+              placeholder="45"
+              value={duration}
+              onChange={(e) => setDuration(e.target.value)}
+              className="w-full rounded-xl border px-3 py-2 text-sm focus:outline-none"
+              style={inputStyle}
+            />
+          </div>
         </div>
         <button
           type="submit"
