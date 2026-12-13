@@ -6,7 +6,13 @@ import {
   type ReminderSettings,
 } from '../lib/notifications';
 import { CreatorFooter } from './CreatorFooter';
-import { APP_VERSION, checkForAppUpdate, type AppUpdateInfo } from '../lib/updater';
+import {
+  APP_VERSION,
+  applyOtaUpdate,
+  checkForAppUpdate,
+  getActiveOtaVersion,
+  type AppUpdateInfo,
+} from '../lib/updater';
 
 interface Props {
   theme: 'stealth' | 'energetic';
@@ -283,7 +289,9 @@ export const SettingsView: React.FC<Props> = ({
               <p className="text-xs font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
                 Installed Version
               </p>
-              <p className="font-mono-stats text-sm font-black">NIKAR v{APP_VERSION}</p>
+              <p className="font-mono-stats text-sm font-black">
+                NIKAR v{getActiveOtaVersion() || APP_VERSION}
+              </p>
             </div>
             <button
               type="button"
@@ -305,18 +313,29 @@ export const SettingsView: React.FC<Props> = ({
               {updateMsg}
             </p>
           )}
-          {updateResult && (
-            <a
-              href={updateResult.downloadUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold"
-              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
-            >
-              <Download className="h-3.5 w-3.5" />
-              Download v{updateResult.version}
-            </a>
-          )}
+          {updateResult &&
+            (updateResult.isOta && updateResult.bundleId ? (
+              <button
+                type="button"
+                onClick={() => applyOtaUpdate(updateResult.bundleId!)}
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+              >
+                <Download className="h-3.5 w-3.5" />
+                Reload to Apply v{updateResult.version}
+              </button>
+            ) : (
+              <a
+                href={updateResult.downloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download v{updateResult.version}
+              </a>
+            ))}
         </div>
 
         <CreatorFooter />

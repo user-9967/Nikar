@@ -3,7 +3,12 @@ import { Activity, Download, Dumbbell, MapPin, Settings, Utensils, X } from 'luc
 import type { GpsActivity, GymWorkout, MealLog } from './types';
 import { fetchFeedActivities, fetchGymWorkouts, fetchMeals } from './lib/storage';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { checkForAppUpdate, type AppUpdateInfo } from './lib/updater';
+import {
+  applyOtaUpdate,
+  checkForAppUpdate,
+  initOtaUpdater,
+  type AppUpdateInfo,
+} from './lib/updater';
 import {
   isOnboarded,
   loadProfile,
@@ -57,6 +62,7 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    initOtaUpdater();
     const cleanupNotifications = initNotificationListeners();
     runAutomaticDailyBackupIfAuthorized();
 
@@ -144,19 +150,33 @@ export function App() {
             style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
           >
             <span className="font-mono-stats font-bold">
-              v{updateInfo.version} update available
+              {updateInfo.isOta
+                ? `v${updateInfo.version} downloaded & ready`
+                : `v${updateInfo.version} update available`}
             </span>
             <div className="flex items-center gap-1.5">
-              <a
-                href={updateInfo.downloadUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
-              >
-                <Download className="h-3 w-3" />
-                Update
-              </a>
+              {updateInfo.isOta && updateInfo.bundleId ? (
+                <button
+                  type="button"
+                  onClick={() => applyOtaUpdate(updateInfo.bundleId!)}
+                  className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold"
+                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                >
+                  <Download className="h-3 w-3" />
+                  Reload App
+                </button>
+              ) : (
+                <a
+                  href={updateInfo.downloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold"
+                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                >
+                  <Download className="h-3 w-3" />
+                  Update
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => setUpdateInfo(null)}
