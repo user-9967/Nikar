@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { Bell, Flame, Moon, Settings, Sun, X } from 'lucide-react';
+import { Bell, Download, Flame, Moon, RefreshCw, Settings, Sun, X } from 'lucide-react';
 import {
   applyReminderSchedule,
   sendTestReminder,
   type ReminderSettings,
 } from '../lib/notifications';
 import { CreatorFooter } from './CreatorFooter';
-import { APP_VERSION } from '../lib/updater';
+import { APP_VERSION, checkForAppUpdate, type AppUpdateInfo } from '../lib/updater';
 
 interface Props {
   theme: 'stealth' | 'energetic';
@@ -40,6 +40,23 @@ export const SettingsView: React.FC<Props> = ({
   onClose,
 }) => {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] = useState<AppUpdateInfo | null>(null);
+  const [updateMsg, setUpdateMsg] = useState<string | null>(null);
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdate(true);
+    setUpdateMsg(null);
+    const info = await checkForAppUpdate();
+    setCheckingUpdate(false);
+    if (info) {
+      setUpdateResult(info);
+      setUpdateMsg(`New version v${info.version} is available!`);
+    } else {
+      setUpdateResult(null);
+      setUpdateMsg(`You are on the latest version (v${APP_VERSION}).`);
+    }
+  };
 
   const updateReminders = async (next: ReminderSettings) => {
     onRemindersChange(next);
@@ -256,9 +273,51 @@ export const SettingsView: React.FC<Props> = ({
           </button>
         </div>
 
-        <p className="font-mono-stats text-center text-[11px]" style={{ color: 'var(--text-muted)' }}>
-          NIKAR v{APP_VERSION}
-        </p>
+        {/* App Version & Updates */}
+        <div
+          className="rounded-2xl border p-4"
+          style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
+                Installed Version
+              </p>
+              <p className="font-mono-stats text-sm font-black">NIKAR v{APP_VERSION}</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleCheckUpdates}
+              disabled={checkingUpdate}
+              className="flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-60"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+              {checkingUpdate ? 'Checking...' : 'Check for Updates'}
+            </button>
+          </div>
+          {updateMsg && (
+            <p className="mt-2 text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+              {updateMsg}
+            </p>
+          )}
+          {updateResult && (
+            <a
+              href={updateResult.downloadUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold"
+              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              Download v{updateResult.version}
+            </a>
+          )}
+        </div>
 
         <CreatorFooter />
       </div>

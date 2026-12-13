@@ -1,4 +1,4 @@
-export const APP_VERSION = '1.0.2';
+export const APP_VERSION = '1.0.3';
 const REPO_API = 'https://api.github.com/repos/user-9967/Nikar/releases/latest';
 
 export interface AppUpdateInfo {
@@ -19,9 +19,10 @@ function compareSemver(a: string, b: string): number {
 export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 8000);
     const res = await fetch(REPO_API, {
       headers: { Accept: 'application/vnd.github+json' },
+      cache: 'no-store',
       signal: controller.signal,
     });
     clearTimeout(timer);

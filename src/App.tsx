@@ -59,9 +59,28 @@ export function App() {
   useEffect(() => {
     const cleanupNotifications = initNotificationListeners();
     runAutomaticDailyBackupIfAuthorized();
-    checkForAppUpdate().then((info) => {
-      if (info) setUpdateInfo(info);
-    });
+
+    let lastCheckedAt = 0;
+    const checkUpdates = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastCheckedAt < 60_000) return;
+      lastCheckedAt = now;
+      checkForAppUpdate().then((info) => {
+        if (info) setUpdateInfo(info);
+      });
+    };
+
+    checkUpdates(true);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkUpdates();
+      }
+    };
+    const onFocus = () => checkUpdates();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+
     if (isSupabaseConfigured && supabase) {
       supabase.auth.getUser().then(({ data }) => {
         const uid = data.user?.id || 'demo-user';
@@ -71,7 +90,12 @@ export function App() {
     } else {
       reloadAllData('demo-user');
     }
-    return cleanupNotifications;
+
+    return () => {
+      cleanupNotifications();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+    };
   }, []);
 
   const updateProfile = (next: AthleteProfile) => {
