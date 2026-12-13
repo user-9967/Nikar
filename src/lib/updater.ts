@@ -1,4 +1,4 @@
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.0.2';
 const REPO_API = 'https://api.github.com/repos/user-9967/Nikar/releases/latest';
 
 export interface AppUpdateInfo {
