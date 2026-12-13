@@ -1,16 +1,23 @@
 import { Capacitor } from '@capacitor/core';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
+import { sendUpdateNotification } from './notifications';
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.1.1';
 const APK_LATEST_API = 'https://api.github.com/repos/user-9967/Nikar/releases/latest';
 const OTA_RELEASE_API = 'https://api.github.com/repos/user-9967/Nikar/releases/tags/ota-live';
 const OTA_VERSION_KEY = 'nikar_ota_version_v1';
+const NOTIFIED_VER_KEY = 'nikar_notified_update_v1';
 
 export interface AppUpdateInfo {
   version: string;
   downloadUrl: string;
   isOta?: boolean;
   bundleId?: string;
+}
+
+export interface UpdateCheckResult {
+  update: AppUpdateInfo | null;
+  statusMessage: string;
 }
 
 export function getActiveOtaVersion(): string | null {
@@ -32,6 +39,16 @@ function compareSemver(a: string, b: string): number {
   return 0;
 }
 
+function maybeNotifyOnce(version: string) {
+  try {
+    if (localStorage.getItem(NOTIFIED_VER_KEY) === version) return;
+    localStorage.setItem(NOTIFIED_VER_KEY, version);
+    sendUpdateNotification(version);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export async function initOtaUpdater(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   try {
@@ -50,8 +67,11 @@ export async function applyOtaUpdate(bundleId: string): Promise<void> {
   }
 }
 
-export async function syncOtaBundle(): Promise<AppUpdateInfo | null> {
-  if (!Capacitor.isNativePlatform()) return null;
+export async function syncOtaBundle(): Promise<{
+  update: AppUpdateInfo | null;
+  error?: string;
+}> {
+  if (!Capacitor.isNativePlatform()) return { update: null };
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
@@ -61,22 +81,25 @@ export async function syncOtaBundle(): Promise<AppUpdateInfo | null> {
       signal: controller.signal,
     });
     clearTimeout(timer);
-    if (!res.ok) return null;
+    if (!res.ok) return { update: null, error: `OTA check HTTP ${res.status}` };
 
     const data = (await res.json()) as {
       name?: string;
-      body?: string;
       assets?: { name?: string; browser_download_url?: string }[];
     };
 
     const bundleAsset = data.assets?.find((a) => a.name === 'ota-bundle.zip');
-    if (!bundleAsset?.browser_download_url) return null;
+    if (!bundleAsset?.browser_download_url) {
+      return { update: null, error: 'OTA bundle asset not found' };
+    }
 
     const remoteVersion = (data.name || '').replace(/^OTA\s*v?/i, '').trim();
-    if (!remoteVersion) return null;
+    if (!remoteVersion) return { update: null };
 
     const activeVersion = getActiveOtaVersion() || APP_VERSION;
-    if (compareSemver(remoteVersion, activeVersion) <= 0) return null;
+    if (compareSemver(remoteVersion, activeVersion) <= 0) {
+      return { update: null };
+    }
 
     const bundle = await CapacitorUpdater.download({
       url: bundleAsset.browser_download_url,
@@ -90,22 +113,32 @@ export async function syncOtaBundle(): Promise<AppUpdateInfo | null> {
     }
 
     await CapacitorUpdater.next({ id: bundle.id });
+    maybeNotifyOnce(remoteVersion);
 
     return {
-      version: remoteVersion,
-      downloadUrl: bundleAsset.browser_download_url,
-      isOta: true,
-      bundleId: bundle.id,
+      update: {
+        version: remoteVersion,
+        downloadUrl: bundleAsset.browser_download_url,
+        isOta: true,
+        bundleId: bundle.id,
+      },
     };
-  } catch {
-    return null;
+  } catch (err) {
+    return {
+      update: null,
+      error: err instanceof Error ? err.message : 'OTA sync failed',
+    };
   }
 }
 
-export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
-  // Prefer seamless Over-The-Air web bundle update on native Android
-  const ota = await syncOtaBundle();
-  if (ota) return ota;
+export async function checkForAppUpdateDetailed(): Promise<UpdateCheckResult> {
+  const otaRes = await syncOtaBundle();
+  if (otaRes.update) {
+    return {
+      update: otaRes.update,
+      statusMessage: `Live update v${otaRes.update.version} downloaded & ready!`,
+    };
+  }
 
   try {
     const controller = new AbortController();
@@ -116,7 +149,12 @@ export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
       signal: controller.signal,
     });
     clearTimeout(timer);
-    if (!res.ok) return null;
+    if (!res.ok) {
+      return {
+        update: null,
+        statusMessage: otaRes.error || `Could not check updates (HTTP ${res.status}).`,
+      };
+    }
 
     const data = (await res.json()) as {
       tag_name?: string;
@@ -124,14 +162,36 @@ export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
       assets?: { name?: string; browser_download_url?: string }[];
     };
     const latest = (data.tag_name || '').replace(/^v/i, '');
-    if (!latest || compareSemver(latest, APP_VERSION) <= 0) return null;
+    if (!latest || compareSemver(latest, APP_VERSION) <= 0) {
+      const current = getActiveOtaVersion() || APP_VERSION;
+      return {
+        update: null,
+        statusMessage: otaRes.error
+          ? `Installed v${current} (${otaRes.error})`
+          : `You are on the latest version (v${current}).`,
+      };
+    }
 
     const apk = data.assets?.find((a) => a.name?.toLowerCase().endsWith('.apk'));
     const downloadUrl = apk?.browser_download_url || data.html_url;
-    if (!downloadUrl) return null;
+    if (!downloadUrl) {
+      return { update: null, statusMessage: `You are on the latest version (v${APP_VERSION}).` };
+    }
 
-    return { version: latest, downloadUrl, isOta: false };
+    maybeNotifyOnce(latest);
+    return {
+      update: { version: latest, downloadUrl, isOta: false },
+      statusMessage: `New app version v${latest} is available!`,
+    };
   } catch {
-    return null;
+    return {
+      update: null,
+      statusMessage: otaRes.error || 'Network unavailable. Check your connection and retry.',
+    };
   }
+}
+
+export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
+  const res = await checkForAppUpdateDetailed();
+  return res.update;
 }

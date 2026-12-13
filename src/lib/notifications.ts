@@ -8,7 +8,7 @@ export interface ReminderSettings {
 }
 
 const REMINDER_KEY = 'nikar_reminders_v1';
-const CHANNEL_ID = 'nikar-reminders-v3';
+const CHANNEL_ID = 'nikar-reminders-v4';
 const SOUND_FILE = 'nikar_chime.wav';
 
 export function loadReminderSettings(): ReminderSettings {
@@ -30,26 +30,54 @@ export function saveReminderSettings(settings: ReminderSettings) {
   }
 }
 
-export function playAlertChime() {
+export async function playAlertChime() {
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => {});
+    }
     const now = ctx.currentTime;
-    [523.25, 659.25, 783.99].forEach((freq, i) => {
+    [659.25, 880, 1046.5].forEach((freq, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + i * 0.08);
-      gain.gain.setValueAtTime(0.18, now + i * 0.08);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.25);
+      osc.frequency.setValueAtTime(freq, now + i * 0.09);
+      gain.gain.setValueAtTime(0.28, now + i * 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.09 + 0.3);
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.start(now + i * 0.08);
-      osc.stop(now + i * 0.08 + 0.26);
+      osc.start(now + i * 0.09);
+      osc.stop(now + i * 0.09 + 0.31);
     });
   } catch {
     // Ignore audio context errors
+  }
+}
+
+export async function sendUpdateNotification(version: string): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await ensureChannel();
+    const perm = await LocalNotifications.checkPermissions();
+    if (perm.display !== 'granted') return;
+    await playAlertChime();
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: 777,
+          title: `NIKAR v${version} Ready`,
+          body: 'A new update has been downloaded. Open NIKAR and tap Reload App.',
+          channelId: CHANNEL_ID,
+          sound: SOUND_FILE,
+          foreground: true,
+          schedule: { at: new Date(Date.now() + 800) },
+        },
+      ],
+    });
+  } catch {
+    // Ignore notification errors
   }
 }
 

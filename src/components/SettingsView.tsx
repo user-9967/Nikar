@@ -9,7 +9,7 @@ import { CreatorFooter } from './CreatorFooter';
 import {
   APP_VERSION,
   applyOtaUpdate,
-  checkForAppUpdate,
+  checkForAppUpdateDetailed,
   getActiveOtaVersion,
   type AppUpdateInfo,
 } from '../lib/updater';
@@ -53,15 +53,10 @@ export const SettingsView: React.FC<Props> = ({
   const handleCheckUpdates = async () => {
     setCheckingUpdate(true);
     setUpdateMsg(null);
-    const info = await checkForAppUpdate();
+    const res = await checkForAppUpdateDetailed();
     setCheckingUpdate(false);
-    if (info) {
-      setUpdateResult(info);
-      setUpdateMsg(`New version v${info.version} is available!`);
-    } else {
-      setUpdateResult(null);
-      setUpdateMsg(`You are on the latest version (v${APP_VERSION}).`);
-    }
+    setUpdateResult(res.update);
+    setUpdateMsg(res.statusMessage);
   };
 
   const updateReminders = async (next: ReminderSettings) => {
