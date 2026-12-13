@@ -18,6 +18,31 @@ interface Props {
   onActivitySaved: (act: GpsActivity) => void;
 }
 
+const LAST_GPS_KEY = 'nikar_last_gps_v1';
+
+function loadLastGps(): [number, number] {
+  try {
+    const raw = localStorage.getItem(LAST_GPS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as [number, number];
+      if (Array.isArray(parsed) && parsed.length === 2 && Number.isFinite(parsed[0]) && Number.isFinite(parsed[1])) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return [19.076, 72.8777];
+}
+
+function saveLastGps(lat: number, lng: number) {
+  try {
+    localStorage.setItem(LAST_GPS_KEY, JSON.stringify([lat, lng]));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function haversineKm(a: [number, number], b: [number, number]): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
   const R = 6371;
@@ -67,6 +92,7 @@ export const GpsTracker: React.FC<Props> = ({
 
   const applyCoords = (lat: number, lng: number, accuracy?: number) => {
     const pt: [number, number] = [lat, lng];
+    saveLastGps(lat, lng);
     const acc = typeof accuracy === 'number' ? Math.round(accuracy) : null;
     if (acc !== null) {
       setAccuracyMeters(acc);
@@ -74,7 +100,10 @@ export const GpsTracker: React.FC<Props> = ({
     }
     setGpsStatus('ready');
     setGpsError(null);
-    mapRef.current?.setView(pt, acc && acc <= 40 ? 17 : 15);
+    mapRef.current?.panTo(pt, { animate: true, duration: 0.4 });
+    if (mapRef.current && mapRef.current.getZoom() < 16) {
+      mapRef.current.setZoom(acc && acc <= 40 ? 17 : 16);
+    }
 
     const color = theme === 'energetic' ? '#dc2626' : '#000000';
     if (markerRef.current) {
@@ -131,14 +160,17 @@ export const GpsTracker: React.FC<Props> = ({
           return;
         }
 
-        // Fast initial lock + continuous high-accuracy refinement while previewing
-        Geolocation.getCurrentPosition({ enableHighAccuracy: false, timeout: 6000, maximumAge: 30000 })
+        // Instant cached/network lock + simultaneous high-accuracy GPS warm-up
+        Geolocation.getCurrentPosition({ enableHighAccuracy: false, timeout: 3000, maximumAge: 60000 })
+          .then((pos) => applyCoords(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy))
+          .catch(() => {});
+        Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 })
           .then((pos) => applyCoords(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy))
           .catch(() => {});
 
         await stopPreviewWatch();
         const wid = await Geolocation.watchPosition(
-          { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
+          { enableHighAccuracy: true, timeout: 15000, maximumAge: 1000 },
           (pos, err) => {
             if (err) {
               setGpsStatus('denied');
@@ -189,9 +221,12 @@ export const GpsTracker: React.FC<Props> = ({
 
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
-    const map = L.map(mapContainerRef.current).setView([33.6844, 73.0479], 14);
+    const initialCenter = loadLastGps();
+    const map = L.map(mapContainerRef.current).setView(initialCenter, 16);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap',
+      maxZoom: 19,
+      keepBuffer: 4,
     }).addTo(map);
     const poly = L.polyline([], {
       color: theme === 'energetic' ? '#dc2626' : '#000000',
@@ -234,8 +269,8 @@ export const GpsTracker: React.FC<Props> = ({
     setAccuracyMeters(acc);
     setGpsStatus('ready');
 
-    // Filter out noisy low-accuracy cell jumps once we have a decent GPS lock
-    if (routeRef.current.length > 0 && acc > 45 && bestAccuracyRef.current <= 35) {
+    // Only reject severe cell-tower jumps (>75m) once we have a crisp GPS lock
+    if (routeRef.current.length > 0 && acc > 75 && bestAccuracyRef.current <= 35) {
       return;
     }
     if (acc < bestAccuracyRef.current) bestAccuracyRef.current = acc;
@@ -243,9 +278,11 @@ export const GpsTracker: React.FC<Props> = ({
     const point: [number, number] = [lat, lng];
     const prev = routeRef.current;
     if (prev.length > 0) {
-      const delta = haversineKm(prev[prev.length - 1], point);
-      // Ignore micro-jitter (<4m) and impossible teleport spikes (>250m per tick)
-      if (delta < 0.004 || delta > 0.25) {
+      const last = prev[prev.length - 1];
+      const delta = haversineKm(last, point);
+      // Capture smooth curves/corners: 2.5m minimum step when GPS is crisp, 4m otherwise
+      const minStepKm = acc <= 25 ? 0.0025 : 0.004;
+      if (delta < minStepKm || delta > 0.25) {
         applyCoords(lat, lng, accuracy);
         return;
       }

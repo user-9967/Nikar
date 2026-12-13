@@ -177,7 +177,7 @@ export const InstagramShareModal: React.FC<Props> = ({
         175 * s
       );
 
-      // 3. Draw GPS Route Polyline + Animated Location Trail
+      // 3. Draw Strava-Style True-Aspect Smooth GPS Route + Directional Chevrons
       const boxSize = 560 * s;
       const boxX = (width - boxSize) / 2;
       const boxY = height * 0.28;
@@ -190,32 +190,46 @@ export const InstagramShareModal: React.FC<Props> = ({
         const minLng = Math.min(...lngs);
         const maxLng = Math.max(...lngs);
 
-        const latSpan = maxLat - minLat || 0.0005;
-        const lngSpan = maxLng - minLng || 0.0005;
-        const scale = Math.min(boxSize / lngSpan, boxSize / latSpan) * 0.82;
-
         const centerLng = (minLng + maxLng) / 2;
         const centerLat = (minLat + maxLat) / 2;
+        const cosLat = Math.max(0.2, Math.cos((centerLat * Math.PI) / 180));
+
+        const latSpan = maxLat - minLat || 0.0005;
+        const lngSpan = (maxLng - minLng) * cosLat || 0.0005;
+        const scale = Math.min(boxSize / lngSpan, boxSize / latSpan) * 0.82;
 
         const toPx = (lat: number, lng: number): [number, number] => [
-          boxX + boxSize / 2 + (lng - centerLng) * scale,
+          boxX + boxSize / 2 + (lng - centerLng) * cosLat * scale,
           boxY + boxSize / 2 - (lat - centerLat) * scale,
         ];
 
-        const totalPts = activity.route.length;
+        const allPts = activity.route.map(([lat, lng]) => toPx(lat, lng));
+        const totalPts = allPts.length;
         const maxIdx = Math.max(
           1,
           Math.min(totalPts - 1, Math.floor(routeProgress * (totalPts - 1)))
         );
+        const visiblePts = allPts.slice(0, maxIdx + 1);
+
+        const traceSmoothPath = (pts: [number, number][]) => {
+          ctx.beginPath();
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          if (pts.length === 2) {
+            ctx.lineTo(pts[1][0], pts[1][1]);
+            return;
+          }
+          for (let i = 1; i < pts.length - 1; i++) {
+            const mx = (pts[i][0] + pts[i + 1][0]) / 2;
+            const my = (pts[i][1] + pts[i + 1][1]) / 2;
+            ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+          }
+          const last = pts[pts.length - 1];
+          ctx.lineTo(last[0], last[1]);
+        };
 
         if (routeProgress < 1) {
           ctx.save();
-          ctx.beginPath();
-          activity.route.forEach(([lat, lng], idx) => {
-            const [px, py] = toPx(lat, lng);
-            if (idx === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          });
+          traceSmoothPath(allPts);
           ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
           ctx.lineWidth = 10 * s;
           ctx.lineCap = 'round';
@@ -224,30 +238,68 @@ export const InstagramShareModal: React.FC<Props> = ({
           ctx.restore();
         }
 
+        // Subtle dark casing so trail stays crisp over bright photos
         ctx.save();
-        ctx.beginPath();
-        for (let i = 0; i <= maxIdx; i++) {
-          const [px, py] = toPx(activity.route[i][0], activity.route[i][1]);
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 14 * s;
+        traceSmoothPath(visiblePts);
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.48)';
+        ctx.lineWidth = 20 * s;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.stroke();
         ctx.restore();
 
-        const [sx, sy] = toPx(activity.route[0][0], activity.route[0][1]);
-        ctx.fillStyle = '#000000';
+        // Main smooth route stroke
+        ctx.save();
+        traceSmoothPath(visiblePts);
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 6 * s;
+        ctx.lineWidth = 13 * s;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.restore();
+
+        // Directional chevron arrowheads spaced cleanly along the visible route
+        let accumPx = 0;
+        const chevronStep = 88 * s;
+        for (let i = 1; i < visiblePts.length; i++) {
+          const [x0, y0] = visiblePts[i - 1];
+          const [x1, y1] = visiblePts[i];
+          const segLen = Math.hypot(x1 - x0, y1 - y0);
+          accumPx += segLen;
+          if (accumPx >= chevronStep && segLen > 4 * s) {
+            accumPx = 0;
+            const angle = Math.atan2(y1 - y0, x1 - x0);
+            const mx = (x0 + x1) / 2;
+            const my = (y0 + y1) / 2;
+            const sz = 11 * s;
+            ctx.save();
+            ctx.translate(mx, my);
+            ctx.rotate(angle);
+            ctx.beginPath();
+            ctx.moveTo(-sz * 0.55, -sz * 0.7);
+            ctx.lineTo(sz * 0.65, 0);
+            ctx.lineTo(-sz * 0.55, sz * 0.7);
+            ctx.strokeStyle = isEnergetic ? '#dc2626' : '#09090b';
+            ctx.lineWidth = 4.5 * s;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // Start marker (green ring)
+        const [sx, sy] = visiblePts[0];
+        ctx.fillStyle = '#22c55e';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 5 * s;
         ctx.beginPath();
-        ctx.arc(sx, sy, 13 * s, 0, Math.PI * 2);
+        ctx.arc(sx, sy, 12 * s, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
-        const [ex, ey] = toPx(activity.route[maxIdx][0], activity.route[maxIdx][1]);
+        // Current / Finish marker
+        const [ex, ey] = visiblePts[visiblePts.length - 1];
         if (routeProgress < 1) {
           ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
           ctx.beginPath();
@@ -255,9 +307,12 @@ export const InstagramShareModal: React.FC<Props> = ({
           ctx.fill();
         }
         ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 4 * s;
         ctx.beginPath();
-        ctx.arc(ex, ey, 14 * s, 0, Math.PI * 2);
+        ctx.arc(ex, ey, 13 * s, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
       } else if (activity.route.length === 1) {
         const cx = width / 2;
         const cy = boxY + boxSize / 2;
